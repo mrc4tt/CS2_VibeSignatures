@@ -129,6 +129,12 @@ KEY_SYMBOL_OVERRIDES = {
     # function as CBaseEntity_TakeDamageOldFunc (VirtualFunctions.cs:110). Without the key
     # that binding fails on the server.
     "CBaseEntity_TakeDamage": "CBaseEntity_TakeDamageOld",
+    # CBasePlayerPawn_RemovePlayerItem is a CPlayer_WeaponServices method on both platforms
+    # (reads m_hMyWeapons +0x48 / m_hActiveWeapon +0x60 off `this`; GiveDefaultItems calls it
+    # with pawn->m_pWeaponServices). The old key keeps its name for the plugins that read it;
+    # this one carries the receiver in its name for CounterStrikeSharp's typed binding
+    # (CPlayer_WeaponServices, CBasePlayerWeapon). Same record, same signature.
+    "CPlayer_WeaponServices_RemovePlayerItem": "CBasePlayerPawn_RemovePlayerItem",
     # Signatures on the constructor's `lea reg, [vtable]` (displacement at +3), not the
     # vtable records themselves: those carry the table, the *_vtable_ref gv records the
     # instruction that loads it (gv_va checked against the RTTI vtable every build).
