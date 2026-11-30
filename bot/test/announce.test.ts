@@ -18,7 +18,7 @@ const { Announcer } = await import("../src/announce.ts");
 const { Repo } = await import("../src/repo.ts");
 const { saveSettings } = await import("../src/settings.ts");
 
-type Log = { sends: number; edits: number; files?: number };
+type Log = { sends: number; edits: number; files?: number; embeds?: number };
 let next = 0;
 const counts = (log: Log) => ({ sends: log.sends, edits: log.edits });
 const registry: Record<string, unknown> = {};
@@ -29,9 +29,9 @@ function fakeChannel(type: number, log: Log, threadLog?: Log) {
         const message = {
             id: `m${next++}`,
             payload,
-            edit: async (p: { files?: unknown[] }) => { log.edits++; message.payload = p; if (p.files) log.files = p.files.length; },
+            edit: async (p: { files?: unknown[]; embeds?: unknown[] }) => { log.edits++; message.payload = p; if (p.files) log.files = p.files.length; log.embeds = p.embeds?.length; },
             crosspost: async () => undefined,
-            startThread: async () => fakeChannel(ChannelType.PublicThread, threadLog!, threadLog),
+            startThread: async () => { threadLog!.sends++; throw new Error("no threads"); },
             thread: null,
         };
         messages.set(message.id, message);
@@ -42,7 +42,7 @@ function fakeChannel(type: number, log: Log, threadLog?: Log) {
         type,
         isSendable: () => true,
         isThread: () => type === ChannelType.PublicThread,
-        send: async (payload: { files?: unknown[] }) => { log.sends++; if (payload.files) log.files = payload.files.length; return make(payload); },
+        send: async (payload: { files?: unknown[]; embeds?: unknown[] }) => { log.sends++; if (payload.files) log.files = payload.files.length; log.embeds = payload.embeds?.length; return make(payload); },
         messages: { fetch: async (id: string) => { if (!messages.has(id)) throw new Error("gone"); return messages.get(id); } },
     };
     registry[channel.id] = channel;
@@ -68,12 +68,15 @@ async function send(outcome: string, gamever = "14192", detail = "x", minutes = 
     await (announcer as unknown as { queue: Promise<void> }).queue;
 }
 
-test("a whole linux-first run posts one message and one summary", async () => {
+test("a whole linux-first run is one message carrying the summary, and no thread", async () => {
     await send("started");
+    assert.equal(pub.embeds, 1);
     await send("linux-deployed");
+    assert.equal(pub.embeds, 2);
     await send("deployed");
+    assert.equal(pub.embeds, 2);
     assert.deepEqual(counts(pub), { sends: 1, edits: 2 });
-    assert.deepEqual(counts(thread), { sends: 1, edits: 1 });
+    assert.deepEqual(counts(thread), { sends: 0, edits: 0 });
     assert.deepEqual(counts(admin), { sends: 0, edits: 0 });
 });
 
@@ -92,7 +95,15 @@ test("a failed run then its retry stay in one public message", async () => {
     await send("deployed");
     assert.deepEqual(counts(pub), { sends: 1, edits: 3 });
     assert.deepEqual(counts(admin), { sends: 1, edits: 1 });
-    assert.deepEqual(counts(thread), { sends: 1, edits: 0 });
+    assert.deepEqual(counts(thread), { sends: 0, edits: 0 });
+    assert.equal(pub.embeds, 2);
+});
+
+test("a failure after the linux summary keeps the summary on the message", async () => {
+    await send("started");
+    await send("linux-deployed");
+    await send("failed", "14192", "took 1h 0m\nwindows step broke");
+    assert.equal(pub.embeds, 2);
 });
 
 test("a re-run days later gets a new message", async () => {

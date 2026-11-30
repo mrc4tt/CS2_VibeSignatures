@@ -10,11 +10,12 @@ writes is `bot/state.json` (which message belongs to which build).
 - **One message per build**, edited as autopilot reports each stage
   (`started`, `linux-*`, `deployed` / `held` / `analysed` / `failed`), with a timeline
   and how long the run took.
-- **A thread under it** with the per-plugin answer, one line per file: which changed
-  against the previous build (and how many keys), verification, and the files that
-  need nothing. `/changes file:` lists one file's keys. Changes come from
-  `gamedata/history.json`, not the generator's `*.metadata.json`, whose "before" is the
-  plugin's template rather than the previous build.
+- **The per-plugin answer on the same message**, as a second embed, one line per
+  file: which changed against the previous build (and how many keys), verification,
+  and the files that need nothing. No thread: a thread is not published to the servers
+  following the channel, the message is. `/changes file:` lists one file's keys.
+  Changes come from `gamedata/history.json`, not the generator's `*.metadata.json`,
+  whose "before" is the plugin's template rather than the previous build.
 - **Gamedata files as attachments** on the build message (so followers of the channel
   get them too), chosen by an admin with `/settings`: which files (max 10, Discord's
   limit) and whether only the ones the build changed or all of them. Saved to
@@ -40,7 +41,7 @@ Each rule is covered by `test/announce.test.ts` against a fake Discord.
   last event gets a new one.
 - **`started` is posted silently** (`@silent`): nobody's phone buzzes for a run that
   may end in "nothing changed". The finished state arrives as an edit.
-- **One summary per build** in its thread, edited when windows follows linux.
+- **One summary per build**, part of that message, re-rendered when windows follows linux.
 - **Refusals stay private.** A failure while no run of that build is open (low disk,
   dirty tree - repeated on every 5-minute timer tick), `sdk-abi`, and any other
   outcome that is not a build stage go to the admin channel only.
@@ -77,8 +78,7 @@ Every command except `/settings` takes `share:true` to post the answer for every
 
 1. Discord developer portal: new application, add a bot, copy the token. No privileged
    intents are needed. Invite it with the `bot` and `applications.commands` scopes and
-   the permissions *Send Messages*, *Embed Links*, *Attach Files*,
-   *Create Public Threads*, *Send Messages in Threads* and (announcement channel)
+   the permissions *Send Messages*, *Embed Links*, *Attach Files* and (announcement channel)
    *Manage Messages* for publishing.
 2. `cp .env.example .env` and fill it in.
 3. `npm install && npm run register` (again whenever a command definition changes).

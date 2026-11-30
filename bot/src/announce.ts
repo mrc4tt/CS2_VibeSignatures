@@ -1,5 +1,6 @@
 // One message per build in the updates channel, edited as autopilot reports
-// each stage, with a thread underneath for the per-plugin detail.
+// each stage. The per-plugin detail rides on the same message as a second
+// embed: a thread is not published to the servers following the channel.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,8 +17,8 @@ export type AutopilotEvent = { outcome: string; gamever: string; detail: string;
 
 type BuildState = {
     messageId: string;
-    threadId?: string;
-    summaryId?: string;
+    // A summary outcome arrived: the per-plugin embed stays on the message from then on.
+    summary?: boolean;
     events: { outcome: string; at: number }[];
 };
 type AdminState = { messageId: string; count: number; first: number; last: number };
@@ -106,6 +107,13 @@ function buildEmbed(gamever: string, events: BuildState["events"]): EmbedBuilder
     return embed;
 }
 
+// The build message's embeds: the stage timeline, then what changed per plugin.
+export function buildEmbeds(repo: Repo, gamever: string, events: BuildState["events"], summary: boolean): EmbedBuilder[] {
+    const embeds = [buildEmbed(gamever, events)];
+    if (summary) embeds.push(changesEmbed(repo, gamever));
+    return embeds;
+}
+
 async function updatesChannel(client: Client): Promise<TextChannel | NewsChannel> {
     const channel = await client.channels.fetch(config.updatesChannelId);
     if (channel?.type !== ChannelType.GuildText && channel?.type !== ChannelType.GuildAnnouncement) {
@@ -180,7 +188,11 @@ export class Announcer {
             known = undefined;
         }
         const events = [...(known?.events ?? []), { outcome: event.outcome, at: event.at }].slice(-TIMELINE_KEEP);
-        const embed = buildEmbed(event.gamever, events);
+        // Once shown, the per-plugin embed stays through every later edit (a
+        // failure after linux-deployed must not take it away) and is rendered
+        // again each time, so windows following linux updates it.
+        const withSummary = summary || known?.summary === true;
+        const embeds = buildEmbeds(this.repo, event.gamever, events, withSummary);
 
         // The files ride on the build message itself, so servers following the
         // channel get them too; each summary outcome replaces the previous set.
@@ -188,31 +200,17 @@ export class Announcer {
         let message: Message | null = null;
         if (known) message = await channel.messages.fetch(known.messageId).catch(() => null);
         if (message) {
-            await message.edit(files ? { embeds: [embed], files, attachments: [] } : { embeds: [embed] });
+            await message.edit(files ? { embeds, files, attachments: [] } : { embeds });
         } else {
             // "started" says nothing a reader must act on yet: posted silently, so
             // nobody's phone buzzes for a run that may end in "nothing changed".
             const silent = event.outcome === "started" ? MessageFlags.SuppressNotifications : undefined;
-            message = await channel.send({ embeds: [embed], files, flags: silent });
+            message = await channel.send({ embeds, files, flags: silent });
             // Publishing pushes the message to every server following the channel;
             // later edits reach them too.
             if (channel.type === ChannelType.GuildAnnouncement) await message.crosspost().catch(() => undefined);
         }
-        const build: BuildState = { ...known, messageId: message.id, events };
-        if (message.id !== known?.messageId) {
-            build.threadId = undefined;
-            build.summaryId = undefined;
-        }
-        state.builds[event.gamever] = build;
-
-        if (!summary) return;
-        // One summary per build, edited by linux-* and again by the final outcome.
-        const thread = await this.thread(message, build, event.gamever);
-        build.threadId = thread.id;
-        const content = { embeds: [changesEmbed(this.repo, event.gamever)] };
-        const previous = build.summaryId ? await thread.messages.fetch(build.summaryId).catch(() => null) : null;
-        if (previous) await previous.edit(content);
-        else build.summaryId = (await thread.send({ ...content, flags: MessageFlags.SuppressNotifications })).id;
+        state.builds[event.gamever] = { messageId: message.id, events, ...(withSummary ? { summary: true } : {}) };
     }
 
     // The files /settings selected, of those this build ships.
@@ -243,16 +241,6 @@ export class Announcer {
         });
         this.queue = run.then(() => undefined, () => undefined);
         return run;
-    }
-
-    private async thread(message: Message, build: BuildState, gamever: string) {
-        if (build.threadId) {
-            const existing = await this.client.channels.fetch(build.threadId).catch(() => null);
-            if (existing?.isThread()) return existing;
-        }
-        // state.json lost or stale: the message may already carry its thread.
-        if (message.thread) return message.thread;
-        return message.startThread({ name: `CS2 ${gamever} gamedata`, autoArchiveDuration: 10080 });
     }
 
     // What servers report broken on a build: admin channel only, one message per

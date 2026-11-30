@@ -32,6 +32,18 @@ test("changes embed fits Discord's limits for every build with diagnostics", () 
     for (const build of builds) assert.ok(size(changesEmbed(repo, build)) <= 6000, build);
 });
 
+test("the build message (timeline + summary) fits Discord's 6000 characters per message", async () => {
+    const { buildEmbeds } = await import("../src/announce.ts");
+    // The longest timeline the bot keeps, of the longest stage title.
+    const events = Array.from({ length: 30 }, (_, i) => ({ outcome: i ? "linux-held" : "started", at: 1795000000000 + i * 60000 }));
+    events.push({ outcome: "deployed", at: 1795000000000 + 31 * 60000 });
+    for (const build of repo.builds().filter((b) => repo.diagnostics(b))) {
+        const embeds = buildEmbeds(repo, build, events, true);
+        assert.equal(embeds.length, 2);
+        assert.ok(embeds.reduce((n, e) => n + size(e), 0) <= 6000, build);
+    }
+});
+
 test("the newest build lists its shipped files and their changes", () => {
     const latest = repo.latestBuild()!;
     assert.ok(repo.shippedFiles(latest).length > 0);
