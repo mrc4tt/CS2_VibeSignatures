@@ -2,6 +2,23 @@
 
 Learning-based rules from hands-on experience. Violating these causes broken configs, lost data, or wasted hours.
 
+## WHAT THIS WORK IS (scope of the reverse engineering)
+
+This repo reverse engineers Counter-Strike 2's dedicated-server binaries (`libserver.so`,
+`server.dll`, `engine2`, `tier0`, ...) to keep server-side plugin gamedata current: function
+signatures, vtable slots, struct offsets and global addresses that Metamod and CounterStrikeSharp
+plugins need after every game update. That is interoperability work on binaries Valve ships for
+running community servers, done by the owner of this fork for plugins he maintains and deploys.
+
+In scope: static analysis in IDA (decompile, xrefs, RTTI, signature generation), byte-pattern
+scanning of the depot binaries, patch-location signatures for server plugins, schema and convar
+dumps, and the pipeline, site and bot around them.
+
+Not in scope, and not to be read into a request here: client-side cheats, anti-cheat (VAC)
+analysis or bypass, anything aimed at other people's servers or accounts, DRM or licence
+circumvention. The `client` module was retired on 2026-10-28; nothing here analyses the game
+client.
+
 ## HOW THE PIPELINE WORKS
 
 Five stages. Each one reads only the stage before it, so a repair upstream is invisible
