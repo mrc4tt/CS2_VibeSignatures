@@ -157,6 +157,9 @@ hint_for() {  # hint_for <failure text>
         *"slot shift"*)
             printf 'cd %s && uv run audit_vtable_slots.py -gamever %s      # SHIFTED lines name the symbol and both slots\n' "$repo" "$ver"
             printf 'decide which build is wrong with the other platform (most vtables: linux = windows + 1), then add an abi_guard.py rule and run it with --fix\n' ;;
+        *"table diff"*)
+            printf 'cd %s && uv run audit_vtable_diff.py -gamever %s      # CONTRADICTED lines name the record, its old slot and the proven new one\n' "$repo" "$ver"
+            printf 'see the class slot by slot: uv run audit_vtable_diff.py -gamever %s -class <Class>; then re-run the record'"'"'s task\n' "$ver" ;;
         *"twin swap"*)
             printf 'cd %s && uv run audit_twin_identity.py -gamever %s      # SWAPPED lines name the record and the twin that kept the old operands
 ' "$repo" "$ver"
@@ -783,6 +786,7 @@ linux_release() {
     step "linux: checking each function still holds its anchor" uv run audit_xref_identity.py -gamever "$TAG" -platform linux
     step "linux: checking each function against the previous gamever (anchor drift)" uv run audit_identity_drift.py -gamever "$TAG" -platform linux
     step "linux: checking each virtual's slot against the previous gamever (slot shift)" uv run audit_vtable_slots.py -gamever "$TAG" -platform linux
+    step "linux: checking each virtual's slot against the two builds' vtables (table diff)" uv run audit_vtable_diff.py -gamever "$TAG" -platform linux -check
     step "linux: checking each twin function is the twin it was (twin swap)" uv run audit_twin_identity.py -gamever "$TAG" -platform linux
     step "linux: checking every shipped function record is identified (identity evidence)" uv run audit_identity_evidence.py -gamever "$TAG" -platform linux -shipped
     log "==> linux: checking each artifact against its task's fields (artifact contract)"
@@ -1010,6 +1014,10 @@ step "checking each function against the previous gamever (anchor drift)" uv run
 # 14186-14188 and every other check passed it, because that slot does hold that
 # function. The run already discards such a relocation (CS2VIBE_RELOC_SLOT_CHECK=0).
 step "checking each virtual's slot against the previous gamever (slot shift)" uv run audit_vtable_slots.py -gamever "$TAG"
+# The same question from the binaries alone: every vtable of both builds, slot
+# fingerprints aligned. A record whose index disagrees with a PROVEN slot fails; that
+# evidence owes nothing to the record's own signature or to its neighbours' records.
+step "checking each virtual's slot against the two builds' vtables (table diff)" uv run audit_vtable_diff.py -gamever "$TAG" -check
 # And every function that has a twin (one instruction stream, other operands): the
 # signature wildcards the operands, so a record can slide to the twin next door and stay
 # unique, head-aligned and string-free. CCSBot_Idle.linux named EscapeFromBomb's setter

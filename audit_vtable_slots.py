@@ -215,6 +215,13 @@ def _twin_shift(old_dir, new_dir, base, platform):
     return new[1] - old[1] if old and new and old[0] == new[0] else None
 
 
+def _as_int(value):
+    try:
+        return int(str(value), 0)
+    except (TypeError, ValueError):
+        return None
+
+
 def relocation_slot_verdict(platform, vtable_name, new_index, new_binary_dir, old_yaml_path,
                             func_va=None, func_size=None):
     """Judge a fresh relocation's slot inside a run: 'shifted' | 'ok' | None.
@@ -229,6 +236,24 @@ def relocation_slot_verdict(platform, vtable_name, new_index, new_binary_dir, ol
     if not old_doc or old_doc.get("vtable_name") != vtable_name:
         return None
     old_dir = os.path.dirname(os.path.abspath(old_yaml_path))
+    # The two builds' whole tables, when a run script fingerprinted them
+    # (audit_vtable_diff, vtable_facts/): a proven slot outranks the range the
+    # neighbours allow, both ways - it clears a move the range would reject and
+    # rejects one inside the range (a slot removed while the table kept its length).
+    table = None
+    try:
+        from audit_vtable_diff import relocation_table_verdict
+        new_dir = os.path.abspath(new_binary_dir)
+        table = relocation_table_verdict(
+            platform, vtable_name, _index(old_doc), _index({"vfunc_index": new_index}),
+            _as_int(old_doc.get("func_va")), os.path.basename(new_dir),
+            os.path.basename(os.path.dirname(old_dir)), os.path.basename(os.path.dirname(new_dir)))
+    except Exception:
+        table = None
+    if table == "ok":
+        return "ok"
+    if table == "shifted":
+        return "ok" if strings_vouch(old_dir, old_doc, new_binary_dir, func_va, func_size, platform) else "shifted"
     verdict, _why = slot_shift_verdict(
         _index(old_doc),
         _index({"vfunc_index": new_index}),

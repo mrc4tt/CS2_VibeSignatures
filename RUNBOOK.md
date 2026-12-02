@@ -47,6 +47,8 @@ En forskel = en af siderne har navngivet det forkerte; den går til admin-kanale
 binæren på begge platforme, ret vores (task eller `emit_artifact.py`) eller skriv symbolet i
 `upstream_artifact_accept.yaml` med beviset. Blokerer aldrig. `AUTOPILOT_UPSTREAM_ARTIFACTS=0` slår det fra.
 
+Før pack stopper gaten "table diff" (`audit_vtable_diff.py -check`) et build, hvor en virtuals index modsiger et bevist slot i de to builds' vtables (læst fra RTTI, uden IDA). Run-scripts kører samme værktøj før analysen: loggen viser hvilke klasser fik, mistede eller flyttede slots, og hvilke records er `GONE` / `MOVES`. Se én klasse: `uv run audit_vtable_diff.py -gamever <VER> -class <Klasse>`.
+
 Før pack stopper gaten "twin swap" (`audit_twin_identity.py`) et build, hvor en record er gledet over
 på sin tvillingefunktion (samme instruktioner, andre operander). Er det den FORRIGE build der var
 forkert, og denne der er rettet: tilføj recorden til `ACCEPTED` i scriptet for det gamever-par.

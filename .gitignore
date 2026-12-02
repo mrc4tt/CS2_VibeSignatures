@@ -76,6 +76,7 @@ NOTES-cs2-signatures.md
 # consumer_drift_audit.py upstream download cache
 /.cache/
 baseline_facts/
+vtable_facts/
 auto_hunt_reports/
 ghidra_projects/
 auto_hunt_out/

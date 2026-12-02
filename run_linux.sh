@@ -215,6 +215,11 @@ if phase analyse; then
 # facts from the linux IDB (ida_analyze_bin._generate_baseline_facts).
 rm -f "bin/${NEW_VER}/.published-linux"
 
+# Every vtable of both builds, before any IDA work: which classes gained, lost or
+# moved a slot, and where each recorded virtual sits now. Also leaves the facts
+# (vtable_facts/) the relocation slot check reads. Never fatal.
+uv run audit_vtable_diff.py -gamever "$NEW_VER" -old "$OLD_VER" -platform linux || true
+
 # The editor's IDA session (systemd/cs2vibe-ida-session.service, 13337) is paused
 # for the length of the run and started again on exit, so it never holds a
 # database this run needs; starting it again also moves it to the build this run
