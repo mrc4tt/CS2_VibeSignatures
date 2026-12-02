@@ -126,16 +126,16 @@ def facts(names, base=0x1000):
 
 def test_audit_records_names_the_gone_and_the_contradicted():
     old, new = facts("abcdef"), facts("abdef")
-    old_records = {"CThing_C": ("CThing", 2, None), "CThing_E": ("CThing", 4, None), "CThing_A": ("CThing", 0, None)}
+    old_records = {"CThing_C": ("CThing", 2, None, 0), "CThing_E": ("CThing", 4, None, 0), "CThing_A": ("CThing", 0, None, 0)}
     findings, checked = D.audit_records(old, new, old_records, {})
     assert checked == 3
     assert {(f["symbol"], f["verdict"], f["new"]) for f in findings} == {
         ("CThing_C", "GONE", None), ("CThing_E", "MOVES", 3)}
     # the run kept the old index on E: the table proves 3
-    findings, _ = D.audit_records(old, new, old_records, {"CThing_E": ("CThing", 4, None)})
+    findings, _ = D.audit_records(old, new, old_records, {"CThing_E": ("CThing", 4, None, 0)})
     assert [(f["symbol"], f["verdict"]) for f in findings if f["verdict"] == "CONTRADICTED"] == [
         ("CThing_E", "CONTRADICTED")]
-    findings, _ = D.audit_records(old, new, old_records, {"CThing_E": ("CThing", 3, None), "CThing_A": ("CThing", 0, None)})
+    findings, _ = D.audit_records(old, new, old_records, {"CThing_E": ("CThing", 3, None, 0), "CThing_A": ("CThing", 0, None, 0)})
     assert [f["symbol"] for f in findings] == ["CThing_C"]
 
 
@@ -197,13 +197,44 @@ def test_change_inside_the_header_range_needs_a_record_behind_it():
     old, new = impl_facts("abcdef"), impl_facts("abXcdef")
     blind = D.sdk_check(header(5), {"server": (old, new)}, {})
     assert blind["verdict"] == "UNCHECKED" and "inserted 2 (header: Method2)" in blind["notes"][0]
-    records = {"server": {"IThing_D": ("IThing", 4, None)}}
+    records = {"server": {"IThing_D": ("IThing", 4, None, 0)}}
     assert D.sdk_check(header(5), {"server": (old, new)}, records)["verdict"] == "changed"
     # a record in front of the change proves nothing about what is behind it
-    records = {"server": {"IThing_A": ("IThing", 0, None)}}
+    records = {"server": {"IThing_A": ("IThing", 0, None, 0)}}
     assert D.sdk_check(header(5), {"server": (old, new)}, records)["verdict"] == "UNCHECKED"
 
 
 def test_change_behind_the_header_range_is_the_implementers_own():
     old, new = impl_facts("abcdef"), impl_facts("abcdeXf")
     assert D.sdk_check(header(3), {"server": (old, new)}, {})["verdict"] == "ok"
+
+
+# ---- which table a record counts in
+
+def test_record_class_strips_the_vtable_artifact_suffix():
+    assert D.record_class("CSource2Server_vtable") == ("CSource2Server", 0)
+    assert D.record_class("CSource2Server_vtable2") == ("CSource2Server", 1)
+    assert D.record_class("INetworkMessages") == ("INetworkMessages", 0)
+
+
+def test_interface_record_is_followed_through_its_implementers():
+    old, new = impl_facts("abcdef"), impl_facts("abdef")
+    findings, checked = D.audit_records(old, new, {"IThing_E": ("IThing", 4, None, 0)}, {})
+    assert checked == 1 and [(f["verdict"], f["new"]) for f in findings] == [("MOVES", 3)]
+
+
+def test_record_of_a_class_in_another_module_is_followed_there():
+    empty = {"version": D.FACTS_VERSION, "tables": [], "bases": {}}
+    old, new = facts("abcdef"), facts("abdef")
+    assert D.audit_records(empty, empty, {"CThing_C": ("CThing", 2, None, 0)}, {}) == ([], 0)
+    findings, checked = D.audit_records(empty, empty, {"CThing_C": ("CThing", 2, None, 0)}, {}, [(old, new)])
+    assert checked == 1 and findings[0]["verdict"] == "GONE"
+
+
+def test_implementers_that_disagree_leave_the_slot_unresolved():
+    def two(first, second):
+        a, b = impl_facts(first, cls="CImplA"), impl_facts(second, cls="CImplB")
+        return {"version": D.FACTS_VERSION, "bases": {**a["bases"], **b["bases"]}, "tables": a["tables"] + b["tables"]}
+    findings, _ = D.audit_records(two("abcdef", "ghijkl"), two("abdef", "ghijkl"),
+                                  {"IThing_E": ("IThing", 4, None, 0)}, {})
+    assert [f["verdict"] for f in findings] == ["UNRESOLVED"]

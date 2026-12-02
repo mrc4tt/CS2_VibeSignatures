@@ -712,8 +712,20 @@ def _int(text):
         return None
 
 
+_VTABLE_SUFFIX = re.compile(r"_vtable(\d*)$")
+
+
+def record_class(vtable_name):
+    """('CSource2Server', 1) for 'CSource2Server_vtable2': records name the class, or
+    the class's vtable artifact, whose number counts the class's tables from 1."""
+    m = _VTABLE_SUFFIX.search(vtable_name or "")
+    if not m:
+        return vtable_name, 0
+    return vtable_name[: m.start()], max(int(m.group(1) or 1) - 1, 0)
+
+
 def slot_records(directory, platform):
-    """{symbol: (class, index, func_va | None)} for every virtual record."""
+    """{symbol: (class, index, func_va | None, table number)} for every virtual record."""
     out = {}
     for path in sorted(glob.glob(os.path.join(directory, f"*.{platform}.yaml"))):
         symbol = os.path.basename(path)[: -len(f".{platform}.yaml")]
@@ -722,19 +734,69 @@ def slot_records(directory, platform):
         doc = _yaml_scalar_fields(path)
         index = _int(doc.get("vfunc_index"))
         if doc.get("vtable_name") and index is not None:
-            out[symbol] = (doc["vtable_name"], index, _int(doc.get("func_va")))
+            cls, nth = record_class(doc["vtable_name"])
+            out[symbol] = (cls, index, _int(doc.get("func_va")), nth)
     return out
 
 
-def table_for_record(tables, index, func_va):
+def table_for_record(tables, index, func_va, nth=0):
     """The class's table the record's index counts in: the one holding func_va at that
-    slot, else the primary."""
+    slot, else the nth by offset (0 = the primary)."""
     if func_va is not None:
         for table in tables:
             if index < len(table["targets"]) and table["targets"][index] == func_va:
                 return table
-    primary = [t for t in tables if t["offset"] == 0 and t["ordinal"] == 0]
-    return primary[0] if primary else None
+    ordered = sorted((t for t in tables if t["ordinal"] == 0), key=lambda t: t["offset"])
+    if nth:
+        return ordered[nth] if nth < len(ordered) else None
+    return ordered[0] if ordered and ordered[0]["offset"] == 0 else None
+
+
+def tables_for_record(facts_list, cls, index, func_va, nth=0):
+    """[(facts position, old table)] a record of class cls counts its index in.
+
+    The class's own table when a binary has one - this module's first, then the others
+    of the platform (engine's CNetworkMessages records live in networksystem). An
+    interface has none: then the tables of every class that has it as a non-virtual
+    base, each at that base's offset; the caller answers only when they all agree."""
+    for n, facts in enumerate(facts_list):
+        own = [t for t in facts["tables"] if t["class"] == cls]
+        if own:
+            table = table_for_record(own, index, func_va, nth)
+            return [(n, table)] if table is not None and index < len(table["slots"]) else []
+    for n, facts in enumerate(facts_list):
+        bases = facts.get("bases", {})
+        via = [t for t in facts["tables"] if t["ordinal"] == 0 and index < len(t["slots"])
+               and any(name == cls and offset == t["offset"] for name, offset in bases.get(t["class"], ()))]
+        if via:
+            via.sort(key=lambda t: (len(t["slots"]), t["class"]))
+            return [(n, t) for t in via[:SDK_IMPLEMENTERS]]
+    return []
+
+
+_ORDER = {"proven": 0, "likely": 1, "guess": 2, "unresolved": 3}
+
+
+def follow_record(pairs, cls, index, func_va, nth, cache):
+    """(new index | None, confidence, class gone?) for one record over [(old, new)]
+    facts pairs, own module first; None when no table can be named."""
+    found = tables_for_record([old for old, _new in pairs], cls, index, func_va, nth)
+    if not found:
+        return None
+    answers = []
+    for n, table in found:
+        key = table_key(table)
+        memo = (id(pairs[n][1]), key)
+        if memo not in cache:
+            twin = next((t for t in pairs[n][1]["tables"] if table_key(t) == key), None)
+            cache[memo] = align_table(table, twin) if twin is not None else None
+        if cache[memo] is not None:
+            answers.append(cache[memo].predict(index))
+    if not answers:
+        return None, "proven", True
+    if len({a[0] for a in answers}) > 1:
+        return None, "unresolved", False             # the implementers disagree
+    return answers[0][0], max((a[1] for a in answers), key=_ORDER.get), False
 
 
 # ---------------------------------------------------------------------------
@@ -771,28 +833,23 @@ def align_table(old_table, new_table):
                      old_table.get("end_reliable", True))
 
 
-def audit_records(old_facts, new_facts, old_records, new_records):
+def audit_records(old_facts, new_facts, old_records, new_records, others=()):
     """One finding per previous-build virtual record whose slot moved, vanished or is
-    contradicted by the new record."""
-    old_by_class, new_by_key = {}, {table_key(t): t for t in new_facts["tables"]}
-    for table in old_facts["tables"]:
-        old_by_class.setdefault(table["class"], []).append(table)
+    contradicted by the new record. others: [(old, new)] facts of the platform's other
+    modules, for a class this module only calls into."""
+    pairs = [(old_facts, new_facts), *others]
     cache, findings, checked = {}, [], 0
-    for symbol, (cls, index, func_va) in sorted(old_records.items()):
-        table = table_for_record(old_by_class.get(cls, []), index, func_va)
-        if table is None or index >= len(table["slots"]):
+    for symbol, (cls, index, func_va, nth) in sorted(old_records.items()):
+        answer = follow_record(pairs, cls, index, func_va, nth, cache)
+        if answer is None:
             continue
-        key = table_key(table)
-        new_table = new_by_key.get(key)
+        predicted, confidence, class_gone = answer
         have = new_records.get(symbol)
         have_index = have[1] if have and have[0] == cls else None
-        if new_table is None:
+        if class_gone:
             findings.append({"symbol": symbol, "class": cls, "old": index, "new": None, "confidence": "proven",
                              "record": have_index, "verdict": "CLASS-GONE"})
             continue
-        if key not in cache:
-            cache[key] = align_table(table, new_table)
-        predicted, confidence = cache[key].predict(index)
         checked += 1
         if confidence == "unresolved":
             if have_index is not None:
@@ -873,7 +930,7 @@ def sdk_check(layout, pairs, records):
         old, new = pairs[module]
         kind, tables = tables_for_header(new, names)
         old_by_key = {table_key(t): t for t in old["tables"]}
-        indices = sorted(i for cls, i, _va in records.get(module, {}).values() if cls in names)
+        indices = sorted(r[1] for r in records.get(module, {}).values() if r[0] in names)
         for table in tables:
             size = len(table["slots"])
             if rank[out["verdict"]] < rank["ok"]:
@@ -966,10 +1023,7 @@ def _cached_facts(path):
                 doc = json.load(fh)
         except (OSError, ValueError):
             return None
-        by_class = {}
-        for table in doc.get("tables", []):
-            by_class.setdefault(table["class"], []).append(table)
-        hit = _FACTS_MEMO[path] = (mtime, by_class if doc.get("version") == FACTS_VERSION else None)
+        hit = _FACTS_MEMO[path] = (mtime, doc if doc.get("version") == FACTS_VERSION else None)
     return hit[1]
 
 
@@ -979,26 +1033,21 @@ def relocation_table_verdict(platform, vtable_name, old_index, new_index, old_fu
 
     Only a PROVEN slot decides: 'shifted' when the table says the old slot is now
     another index (or gone), 'ok' when it says exactly this one. None = no facts, no
-    such class, or nothing proven."""
+    such class in this module, or nothing proven."""
     factsdir = factsdir or os.path.join(SCRIPT_DIR, "vtable_facts")
     old = _cached_facts(os.path.join(factsdir, str(old_gamever), f"{module}.{platform}.json"))
     new = _cached_facts(os.path.join(factsdir, str(new_gamever), f"{module}.{platform}.json"))
     if not old or not new or old_index is None or new_index is None:
         return None
-    table = table_for_record(old.get(vtable_name, []), old_index, old_func_va)
-    if table is None or old_index >= len(table["slots"]):
+    cls, nth = record_class(vtable_name)
+    cache = _ALIGN_MEMO.setdefault((factsdir, str(old_gamever), str(new_gamever), module, platform), {})
+    if cache.get("new") is not new:                 # the facts were rebuilt under us
+        cache.clear()
+        cache["new"] = new
+    answer = follow_record([(old, new)], cls, old_index, old_func_va, nth, cache)
+    if answer is None or answer[2] or answer[1] != "proven":
         return None
-    key = table_key(table)
-    twin = next((t for t in new.get(vtable_name, []) if table_key(t) == key), None)
-    if twin is None:
-        return None
-    memo = (factsdir, old_gamever, new_gamever, module, platform, key)
-    if memo not in _ALIGN_MEMO:
-        _ALIGN_MEMO[memo] = align_table(table, twin)
-    predicted, confidence = _ALIGN_MEMO[memo].predict(old_index)
-    if confidence != "proven":
-        return None
-    return "ok" if predicted == new_index else "shifted"
+    return "ok" if answer[0] == new_index else "shifted"
 
 
 # ---------------------------------------------------------------------------
@@ -1029,9 +1078,9 @@ def _label(table):
     return name
 
 
-def report_pair(module, platform, old_facts, new_facts, old_records, new_records, args, out):
+def report_pair(module, platform, old_facts, new_facts, old_records, new_records, args, out, others=()):
     changes = diff_pair(old_facts, new_facts)
-    recorded = {cls for cls, _i, _va in old_records.values()}
+    recorded = {r[0] for r in old_records.values()}
     groups = {}
     gone, added = [], []
     for key, (a, b, alignment) in changes.items():
@@ -1040,7 +1089,7 @@ def report_pair(module, platform, old_facts, new_facts, old_records, new_records
             continue
         signature = (tuple(alignment.removed), tuple(alignment.inserted), tuple(alignment.rewritten))
         groups.setdefault(signature, []).append((a, b, alignment))
-    findings, checked = audit_records(old_facts, new_facts, old_records, new_records)
+    findings, checked = audit_records(old_facts, new_facts, old_records, new_records, others)
     result = {
         "module": module, "platform": platform,
         "tables": [len(old_facts["tables"]), len(new_facts["tables"])],
@@ -1194,7 +1243,9 @@ def main(argv=None) -> int:
             continue
         old_records = slot_records(os.path.join(args.artifactdir, old, module), platform)
         new_records = slot_records(os.path.join(args.artifactdir, args.gamever, module), platform)
-        result = report_pair(module, platform, facts[a], facts[b], old_records, new_records, args, results)
+        others = [(facts[x], facts[y]) for m, p, x, y in pairs
+                  if p == platform and m != module and facts[x] is not None and facts[y] is not None]
+        result = report_pair(module, platform, facts[a], facts[b], old_records, new_records, args, results, others)
         bad += sum(1 for f in result["findings"] if f["verdict"] == "CONTRADICTED")
     if args.cls:
         return 0
