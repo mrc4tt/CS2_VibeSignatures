@@ -1538,7 +1538,11 @@ class Hunter:
         strong = set()
         for how in hows:
             family = how.split()[0]
-            if family in ("reloc", "callgraph", "calls", "callee-heads", "thunk", "sibling-callees", "consts",
+            # callee-heads is not here: measured on 14201 (hunter_backtest.py, 1400 functions)
+            # its vote was the function 17 % (windows) to 37 % (linux) of the time, against
+            # 98 % and up for every other family below, and leaving it out cost one decision
+            # of 1168. It still votes; it no longer counts as evidence about THIS function.
+            if family in ("reloc", "callgraph", "calls", "thunk", "sibling-callees", "consts",
                           "vtable-window", "callchain"):
                 strong.add(family)
             elif family == "data-ptr":
