@@ -36,7 +36,9 @@ come from the record's own signature.
   uv run audit_vtable_diff.py -gamever 14201                 # previous = the one before
   uv run audit_vtable_diff.py -gamever 14201 -old 14196 -module engine
   uv run audit_vtable_diff.py -gamever 14201 -class CNetworkMessages   # slot by slot
-  uv run audit_vtable_diff.py -gamever 14201 -check          # exit 1 on CONTRADICTED / GONE with a record
+  uv run audit_vtable_diff.py -gamever 14201 -check          # exit 1 on CONTRADICTED
+  uv run audit_vtable_diff.py -gamever 14201 -sdk layouts.json   # SDK header classes against the tables
+                                                             # (sdk_abi_check.sh does this; see sdk_check)
 
 The per-binary facts are cached in vtable_facts/<gamever>/ (gitignored), keyed by
 the binary's size and mtime, so the previous build is read once.
@@ -61,7 +63,7 @@ from concurrent.futures import ProcessPoolExecutor
 from difflib import SequenceMatcher
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-FACTS_VERSION = 4
+FACTS_VERSION = 8
 MAX_SLOTS = 4096
 MAX_INSNS = 600
 MAX_BYTES = 0x3000
@@ -167,7 +169,7 @@ def pretty_msvc(raw):
 # ---------------------------------------------------------------------------
 
 def elf_tables(img):
-    """[(raw_name, offset, vtable_va, [slot target | None])] from Itanium RTTI.
+    """([(raw_name, offset, vtable_va, [slot target | None], end known)], bases) from Itanium RTTI.
 
     A vtable is: offset-to-top (no relocation, <= 0), a pointer to a typeinfo (an
     object whose second word points at a mangled name), then slots. A slot is a
@@ -189,40 +191,102 @@ def elf_tables(img):
         names[tinfo] = name
         return name
 
-    out = []
+    def read_q(va):
+        off = img.off(va)
+        return None if off is None or off + 8 > len(blob) else struct.unpack_from("<Q", blob, off)[0]
+
+    based = {}
+
+    def bases_of(tinfo, depth=0):
+        """[(base raw name, offset)] through non-virtual bases: a __si_class_type_info
+        holds one base pointer, a __vmi_class_type_info flags, a count and
+        (base, offset << 8 | flags) pairs."""
+        if tinfo in based:
+            return based[tinfo]
+        based[tinfo] = found = []
+        if depth > 32:
+            return found
+        direct = []
+        single = relative.get(tinfo + 16)
+        if single is not None and type_name(single):
+            direct.append((single, 0))
+        elif tinfo + 16 not in symbolic:
+            word = read_q(tinfo + 16)
+            count = (word >> 32) if word is not None else 0
+            if word is not None and (word & 0xFFFFFFFF) < 4 and 0 < count <= 64:
+                entries = []
+                for k in range(count):
+                    base = relative.get(tinfo + 24 + 16 * k)
+                    flags = read_q(tinfo + 32 + 16 * k)
+                    if base is None or flags is None or not type_name(base):
+                        entries = []
+                        break
+                    if not flags & 1:                       # a virtual base has no fixed offset
+                        entries.append((base, (flags & 0xFFFFFFFFFFFFFFFF) >> 8))
+                direct = entries
+        for base, offset in direct:
+            found.append((type_name(base), offset))
+            found.extend((name, offset + inner) for name, inner in bases_of(base, depth + 1))
+        return found
+
+    def code_or_bound(slot):
+        target = relative.get(slot)
+        return (target is not None and img.is_exec(target)) or (target is None and slot in symbolic)
+
+    # A pure virtual is a zero word with no relocation in these binaries, so a table
+    # cannot simply end at the first slot that is not code. Pass one finds where every
+    # table starts; a table then runs to the word before the next start (that word is
+    # the next table's offset-to-top), and without a next start loses its zero tail.
+    starts = {}
     for site, tinfo in relative.items():
         first = site + 8
-        if first in relative:
-            if not img.is_exec(relative[first]):
+        if not code_or_bound(first):
+            if first in relative or read_q(first) != 0 or not any(code_or_bound(first + 8 * k) for k in range(1, 9)):
                 continue
-        elif first not in symbolic:
-            continue
         top = site - 8
         if top in relative or top in symbolic:
             continue
         name = type_name(tinfo)
-        if name is None:
+        offset = read_q(top) if name is not None else None
+        if offset is None:
             continue
-        off = img.off(top)
-        if off is None:
-            continue
-        offset = struct.unpack_from("<q", blob, off)[0]
-        if not -0x1000000 < offset <= 0:
-            continue
-        slots = []
+        offset = offset - (1 << 64) if offset >> 63 else offset
+        if -0x1000000 < offset <= 0:
+            starts[site] = (name, -offset, tinfo)
+
+    out, bases = [], {}
+    for site, (name, offset, tinfo) in starts.items():
+        first = site + 8
+        slots, bounded = [], False
         for k in range(MAX_SLOTS):
             slot = first + 8 * k
+            if slot in starts:
+                bounded = True
+                break
             target = relative.get(slot)
             if target is not None:
                 if not img.is_exec(target):
                     break
                 slots.append(target)
-            elif slot in symbolic:
+            elif slot in symbolic or read_q(slot) == 0:
                 slots.append(None)
             else:
                 break
-        out.append((name, -offset, first, slots))
-    return out
+            if len(slots) > 1024 and all(t is None for t in slots[-1024:]):
+                break                                   # zeros with no table behind them
+        reliable = True
+        if bounded and slots and slots[-1] is None:
+            slots.pop()                                 # the next table's offset-to-top
+        else:
+            while slots and slots[-1] is None:
+                slots.pop()
+                reliable = False                        # pure slots at the end are lost with the zeros
+        if not slots:
+            continue
+        out.append((name, offset, first, slots, reliable))
+        if name not in bases:
+            bases[name] = bases_of(tinfo)
+    return out, bases
 
 
 _LEA_RIP = re.compile(rb"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]", re.DOTALL)
@@ -233,7 +297,35 @@ def pe_tables(img):
     type descriptor carries the name, and the vtable is the word after each pointer
     to the locator."""
     blob, base = img.blob, img.info["base"]
-    locators = {}
+    locators, bases = {}, {}
+
+    def type_name(td_rva):
+        name_off = img.off(base + td_rva + 0x10)
+        name = img.cstr(name_off, 2048) if name_off is not None else None
+        return name if name and name.startswith(".?A") else None
+
+    def hierarchy(chd_rva):
+        """[(base raw name, offset)] from the class hierarchy descriptor: its base class
+        array is already flat, each entry a type and a displacement (pdisp -1 = not
+        through a virtual base). The first entry is the class itself."""
+        off = img.off(base + chd_rva)
+        if off is None or off + 16 > len(blob):
+            return []
+        _sig, _attrs, count, array_rva = struct.unpack_from("<IIII", blob, off)
+        array = img.off(base + array_rva)
+        if array is None or not 0 < count <= 256:
+            return []
+        found = []
+        for k in range(1, count):
+            entry = img.off(base + struct.unpack_from("<I", blob, array + 4 * k)[0])
+            if entry is None or entry + 24 > len(blob):
+                continue
+            td_rva, _contained, mdisp, pdisp = struct.unpack_from("<IIii", blob, entry)
+            name = type_name(td_rva)
+            if name and pdisp == -1:
+                found.append((name, mdisp))
+        return found
+
     for fo, v, fs, fl in img.segs:
         if fl & 1:
             continue
@@ -243,10 +335,11 @@ def pe_tables(img):
             if (pos - fo) % 4 == 0 and pos + 24 <= end:
                 offset, _cd, td_rva, _chd, self_rva = struct.unpack_from("<IIIII", blob, pos + 4)
                 if self_rva == v + (pos - fo) - base:
-                    name_off = img.off(base + td_rva + 0x10)
-                    name = img.cstr(name_off, 2048) if name_off is not None else None
-                    if name and name.startswith(".?A"):
+                    name = type_name(td_rva)
+                    if name:
                         locators[base + self_rva] = (name, offset)
+                        if name not in bases:
+                            bases[name] = hierarchy(_chd)
             pos = blob.find(b"\x01\x00\x00\x00", pos + 1, end)
     sites = {}
     for fo, v, fs, fl in img.segs:
@@ -281,8 +374,8 @@ def pe_tables(img):
                 break
             slots.append(target)
         if slots:
-            out.append((name, offset, site + 8, slots))
-    return out
+            out.append((name, offset, site + 8, slots, False))
+    return out, bases
 
 
 # ---------------------------------------------------------------------------
@@ -355,21 +448,22 @@ class Fingerprinter:
 
 def build_facts(path):
     img = Image(path)
-    tables = elf_tables(img) if img.elf else pe_tables(img)
+    tables, bases = elf_tables(img) if img.elf else pe_tables(img)
     pretty = pretty_itanium if img.elf else pretty_msvc
-    starts = {t for _n, _o, _va, slots in tables for t in slots if t is not None}
+    starts = {t for _n, _o, _va, slots, _r in tables for t in slots if t is not None}
     fingerprint = Fingerprinter(img, starts)
     ordinal = Counter()
     out = []
-    for raw, offset, va, slots in sorted(tables, key=lambda t: (t[0], t[1], t[2])):
+    for raw, offset, va, slots, reliable in sorted(tables, key=lambda t: (t[0], t[1], t[2])):
         key = (raw, offset)
         out.append({
             "class": pretty(raw), "raw": raw, "offset": offset, "ordinal": ordinal[key], "va": va,
             "slots": [list(fingerprint(t)) for t in slots],
-            "targets": slots, "end_reliable": img.elf,
+            "targets": slots, "end_reliable": reliable,
         })
         ordinal[key] += 1
-    return {"version": FACTS_VERSION, "tables": out}
+    return {"version": FACTS_VERSION, "tables": out,
+            "bases": {pretty(raw): sorted({(pretty(n), o) for n, o in found}) for raw, found in bases.items() if found}}
 
 
 def load_facts(path, cache_path=None):
@@ -725,6 +819,132 @@ def audit_records(old_facts, new_facts, old_records, new_records):
 
 
 # ---------------------------------------------------------------------------
+# SDK headers against the tables
+# ---------------------------------------------------------------------------
+
+SDK_IMPLEMENTERS = 40
+
+
+def tables_for_header(facts, names):
+    """(kind, tables) the header class describes a prefix of: its own primary table
+    ('own'), else the tables of classes that have it as a non-virtual base, each at
+    that base's offset ('via')."""
+    own = [t for t in facts["tables"] if t["class"] == names[0] and t["offset"] == 0 and t["ordinal"] == 0]
+    if own:
+        return "own", own
+    bases = facts.get("bases", {})
+    wanted = set(names)
+    via = [t for t in facts["tables"] if t["ordinal"] == 0 and (
+        (t["class"] in wanted and t["offset"] == 0)
+        or any(n in wanted and o == t["offset"] for n, o in bases.get(t["class"], ())))]
+    via.sort(key=lambda t: (len(t["slots"]), t["class"]))
+    return "via", via[:SDK_IMPLEMENTERS]
+
+
+def sdk_check(layout, pairs, records):
+    """One header class against every module pair of its platform.
+
+    pairs: {module: (old facts, new facts)}; records: {module: {symbol: (class, index, va)}}
+    of the new build. Verdicts:
+      BROKEN     the header declares more slots than a table it must be a prefix of
+                 has (or, for the class's own ELF table, another number)
+      UNCHECKED  slots inside the header's range were added, removed or rewritten
+                 since the previous build and no record sits behind the change, so
+                 the cpp test cannot notice a header that was not updated
+      changed    the same with records behind it: the cpp test is the judge
+      ok / no-table
+    """
+    slots = {int(k): v for k, v in layout["slots"].items()}
+    declared = max(slots) + 1 if slots else 0
+    names = [n for n in dict.fromkeys([layout["class"], *layout.get("names", [])]) if n]
+    out = {"test": layout["test"], "class": layout["class"], "platform": layout["platform"],
+           "declared": declared, "verdict": "no-table", "notes": []}
+    rank = {"no-table": 0, "ok": 1, "changed": 2, "UNCHECKED": 3, "BROKEN": 4}
+
+    def note(verdict, text):
+        if text not in out["notes"]:
+            out["notes"].append(text)
+        if rank[verdict] > rank[out["verdict"]]:
+            out["verdict"] = verdict
+
+    for module in layout.get("modules") or sorted(pairs):
+        if module not in pairs:
+            continue
+        old, new = pairs[module]
+        kind, tables = tables_for_header(new, names)
+        old_by_key = {table_key(t): t for t in old["tables"]}
+        indices = sorted(i for cls, i, _va in records.get(module, {}).values() if cls in names)
+        for table in tables:
+            size = len(table["slots"])
+            if rank[out["verdict"]] < rank["ok"]:
+                out["verdict"] = "ok"
+            out.setdefault("table", f"{module}: {_label(table)} [{size}]")
+            pe = table["raw"].startswith(".?A")
+            exact = kind == "own" and table.get("end_reliable", True) and not pe
+            # a PE table can only be read too long, an ELF one that lost a zero tail
+            # only too short: "more than the table has" needs a table that is not short
+            # and one that ends on a function: where an abstract class's table stops among
+            # its pure (zero) slots is the weakest thing read here
+            solid = pe or (table.get("end_reliable", True) and table["targets"][-1] is not None)
+            if (declared > size and solid) or (exact and solid and declared != size):
+                note("BROKEN", f"header declares {declared} slot(s), {module} {_label(table)} has {size}")
+            before = old_by_key.get(table_key(table))
+            if before is None:
+                continue
+            alignment = align_table(before, table)
+            if not alignment.structural():
+                continue
+            firsts = []
+            for j in alignment.inserted:
+                if j < declared and j not in alignment.moved.values():
+                    mark = "" if alignment.proven_inserted(j) else "?"
+                    firsts.append((j, f"inserted {j}{mark} (header: {slots.get(j, '?')})"))
+            for i in alignment.removed:
+                if i < declared and i not in alignment.moved:
+                    firsts.append((i, f"removed old {i}" + ("" if alignment.proven_removed(i) else "?")))
+            for i, j in alignment.moved.items():
+                if min(i, j) < declared:
+                    firsts.append((min(i, j), f"moved {i} -> {j}"))
+            for a0, a1, b0, b1 in alignment.rewritten:
+                if b0 < declared:
+                    firsts.append((b0, f"rewritten {a0}..{a1 - 1} -> {b0}..{b1 - 1}"))
+            if not firsts:
+                continue
+            first = min(k for k, _text in firsts)
+            behind = sum(1 for i in indices if first <= i < declared)
+            text = f"{module} {_label(table)}: " + ", ".join(t for _k, t in sorted(firsts))
+            if behind:
+                note("changed", f"{text}; {behind} record(s) at or behind slot {first} check the header")
+            else:
+                note("UNCHECKED", f"{text}; no record at or behind slot {first}")
+    return out
+
+
+def run_sdk(layouts_path, pairs_by_platform, records_by_platform, as_json, verbose):
+    with open(layouts_path, encoding="utf-8") as fh:
+        layouts = json.load(fh)
+    results = [sdk_check(layout, pairs_by_platform.get(layout["platform"], {}),
+                         records_by_platform.get(layout["platform"], {})) for layout in layouts]
+    counts = Counter(r["verdict"] for r in results)
+    if as_json:
+        json.dump({"counts": counts, "headers": results}, sys.stdout, indent=1)
+        print()
+        return results
+    for r in results:
+        if r["verdict"] in ("ok", "no-table") and not verbose:
+            continue
+        print(f"  {r['verdict']:<9} {r['test']} ({r['class']}, {r['declared']} header slot(s)"
+              + (f"; {r['table']}" if r.get("table") and not r["notes"] else "") + ")")
+        for text in r["notes"][:6]:
+            print(f"              {text}")
+        if len(r["notes"]) > 6:
+            print(f"              ... {len(r['notes']) - 6} more")
+    print("sdk headers vs vtables: " + ", ".join(f"{counts[k]} {k}" for k in
+                                                  ("BROKEN", "UNCHECKED", "changed", "ok", "no-table") if counts[k]))
+    return results
+
+
+# ---------------------------------------------------------------------------
 # inside a run: judge one relocation from the cached facts
 # ---------------------------------------------------------------------------
 
@@ -911,6 +1131,9 @@ def main(argv=None) -> int:
     parser.add_argument("-all", action="store_true", help="every changed class, and the classes gone / new")
     parser.add_argument("-json", action="store_true")
     parser.add_argument("-check", action="store_true", help="exit 1 when a record is CONTRADICTED")
+    parser.add_argument("-sdk", metavar="LAYOUTS", help="header layouts from run_cpp_tests.py -layouts: check "
+                        "every SDK header class against the tables instead of printing the diff")
+    parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument("-jobs", type=int, default=min(8, os.cpu_count() or 1))
     args = parser.parse_args(argv)
     os.chdir(SCRIPT_DIR)
@@ -947,6 +1170,18 @@ def main(argv=None) -> int:
             facts = dict(zip((p for p, _c in items), pool.map(_facts_job, items)))
     else:
         facts = {p: _facts_job((p, c)) for p, c in items}
+    if args.sdk:
+        by_platform, records = {}, {}
+        for module, platform, a, b in pairs:
+            if facts[a] is None or facts[b] is None:
+                continue
+            by_platform.setdefault(platform, {})[module] = (facts[a], facts[b])
+            records.setdefault(platform, {})[module] = slot_records(
+                os.path.join(args.artifactdir, args.gamever, module), platform)
+        if not args.json:
+            print(f"audit_vtable_diff {args.gamever} vs {old}: SDK headers ({args.sdk})")
+        run_sdk(args.sdk, by_platform, records, args.json, args.verbose)
+        return 0
     results, bad = [], 0
     if not args.json:
         print(f"audit_vtable_diff {args.gamever} vs {old}")

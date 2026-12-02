@@ -108,7 +108,7 @@ fi
 } > "$tmp/config.yaml"
 
 uv run run_cpp_tests.py -gamever "$GAMEVER" -snapshot "$SNAPSHOT" -configyaml "$tmp/config.yaml" \
-    -clang "$CLANG" > "$tmp/run.log" 2>&1
+    -clang "$CLANG" -layouts "$tmp/layouts.json" > "$tmp/run.log" 2>&1
 
 failures=$(grep -oP '^Compile failures: \K\d+' "$tmp/run.log" || echo "?")
 if [ "$failures" != "0" ]; then
@@ -143,6 +143,14 @@ echo "sdk abi $GAMEVER on hl2sdk $SDK_HEAD: $(wc -l < "$tmp/new.txt") new, $(wc 
 if [ -s "$tmp/gone.txt" ]; then
     echo "no longer mismatching (run --accept once the header change is in):"
     sed 's/^/  /' "$tmp/gone.txt"
+fi
+# The same headers against every vtable of the build, records or not
+# (audit_vtable_diff.py -sdk): BROKEN = a header declares more slots than its table
+# has, UNCHECKED = slots in the header's range changed since the previous build where
+# no record sits behind them, so the compare above could not have noticed. Reported,
+# not part of the exit status: the baseline above is the gate.
+if [ -s "$tmp/layouts.json" ]; then
+    uv run audit_vtable_diff.py -gamever "$GAMEVER" -sdk "$tmp/layouts.json" 2>&1 | sed "s|$tmp/layouts.json|cpp_tests|" || true
 fi
 if [ -s "$tmp/new.txt" ]; then
     echo "NEW mismatches - a slot moved or a layout changed; fix the header in hl2sdk:"

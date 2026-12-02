@@ -152,3 +152,58 @@ def test_relocation_table_verdict_reads_cached_facts_only(tmp_path):
                                       factsdir=str(tmp_path)) is None
     assert D.relocation_table_verdict("linux", "COther", 4, 3, None, "server", "100", "101",
                                       factsdir=str(tmp_path)) is None
+
+
+# ---- SDK headers against the tables
+
+def impl_facts(names, cls="CImpl", bases=(("IThing", 0),), pe=False, reliable=True):
+    slots = table(names)
+    raw = f".?AV{cls}@@" if pe else f"{len(cls)}{cls}"
+    return {"version": D.FACTS_VERSION, "bases": {cls: [list(b) for b in bases]}, "tables": [{
+        "class": cls, "raw": raw, "offset": 0, "ordinal": 0, "va": 0x9000,
+        "slots": [list(s) for s in slots], "targets": [0x1000 + 16 * i for i in range(len(slots))],
+        "end_reliable": reliable}]}
+
+
+def header(count, cls="IThing"):
+    return {"test": f"{cls}_Linux", "class": cls, "platform": "linux", "names": [cls], "modules": ["server"],
+            "slots": {str(i): f"Method{i}" for i in range(count)}}
+
+
+def test_header_is_found_through_its_implementer():
+    kind, tables = D.tables_for_header(impl_facts("abcdef"), ["IThing"])
+    assert kind == "via" and [t["class"] for t in tables] == ["CImpl"]
+    assert D.tables_for_header(impl_facts("abcdef", bases=(("IOther", 0),)), ["IThing"])[1] == []
+    # a base that sits at another offset shares another table, not this one
+    assert D.tables_for_header(impl_facts("abcdef", bases=(("IThing", 8),)), ["IThing"])[1] == []
+
+
+def test_header_matching_an_unchanged_table_is_ok():
+    f = impl_facts("abcdef")
+    assert D.sdk_check(header(4), {"server": (f, f)}, {})["verdict"] == "ok"
+    assert D.sdk_check(header(4), {}, {})["verdict"] == "no-table"
+
+
+def test_header_longer_than_its_table_is_broken():
+    f = impl_facts("abcd")
+    result = D.sdk_check(header(6), {"server": (f, f)}, {})
+    assert result["verdict"] == "BROKEN" and "declares 6" in result["notes"][0]
+    # an ELF table that lost a zero tail may simply be read short
+    f = impl_facts("abcd", reliable=False)
+    assert D.sdk_check(header(6), {"server": (f, f)}, {})["verdict"] == "ok"
+
+
+def test_change_inside_the_header_range_needs_a_record_behind_it():
+    old, new = impl_facts("abcdef"), impl_facts("abXcdef")
+    blind = D.sdk_check(header(5), {"server": (old, new)}, {})
+    assert blind["verdict"] == "UNCHECKED" and "inserted 2 (header: Method2)" in blind["notes"][0]
+    records = {"server": {"IThing_D": ("IThing", 4, None)}}
+    assert D.sdk_check(header(5), {"server": (old, new)}, records)["verdict"] == "changed"
+    # a record in front of the change proves nothing about what is behind it
+    records = {"server": {"IThing_A": ("IThing", 0, None)}}
+    assert D.sdk_check(header(5), {"server": (old, new)}, records)["verdict"] == "UNCHECKED"
+
+
+def test_change_behind_the_header_range_is_the_implementers_own():
+    old, new = impl_facts("abcdef"), impl_facts("abcdeXf")
+    assert D.sdk_check(header(3), {"server": (old, new)}, {})["verdict"] == "ok"

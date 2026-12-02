@@ -4,6 +4,7 @@ Run C++ tests declared in the selected analysis config and compare clang layouts
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -110,6 +111,11 @@ def parse_args():
         "-debug",
         action="store_true",
         help="Enable debug output",
+    )
+    parser.add_argument(
+        "-layouts",
+        default=None,
+        help="Write every compiled class's vtable layout (slot -> member) to this JSON file",
     )
     return parser.parse_args()
 
@@ -644,6 +650,7 @@ def main():
     vtable_compare_diff_count = 0
     record_compare_run_count = 0
     record_compare_diff_count = 0
+    header_layouts = []
 
     with ThreadPoolExecutor(max_workers=worker_count) as executor:
         futures = [
@@ -683,6 +690,16 @@ def main():
         compare_reports = result.get("compare_reports")
         if compare_reports:
             for compare_report in compare_reports:
+                methods = compare_report.get("compiler_methods_by_index") or {}
+                if methods and compare_report.get("comparison_kind") != "record_layout":
+                    header_layouts.append({
+                        "test": test_name,
+                        "class": compare_report.get("class_name"),
+                        "platform": compare_report.get("platform"),
+                        "names": [test_item.get("symbol"), *_to_list(test_item.get("alias_symbols"))],
+                        "modules": _to_list(test_item.get("reference_modules")),
+                        "slots": {str(index): entry.get("member_name", "") for index, entry in methods.items()},
+                    })
                 compare_run_count += 1
                 is_record = compare_report.get("comparison_kind") == "record_layout"
                 if is_record:
@@ -725,6 +742,9 @@ def main():
             print("  (Compiler output)")
             print(result["output"])
 
+    if args.layouts:
+        with open(args.layouts, "w", encoding="utf-8") as handle:
+            json.dump(header_layouts, handle, indent=1)
     print("=== done ===")
     print(f"Compile failures: {compile_failed_count}")
     print(f"Invalid test items: {invalid_count}")
