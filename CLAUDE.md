@@ -49,8 +49,11 @@ whether CounterStrikeSharp's updater covers it; `pluginCatalog.test.ts` fails on
 directory without an entry or a written file name the entry does not list.
 ```
 
-`bin/<gamever>/` is an untracked working copy hydrated from `bin_artifacts/` — it is not a
-pipeline stage, and it does not auto-sync after a `git pull`.
+`bin/<gamever>/` holds the binaries and IDBs (a symlink to `/srv/cs2-binaries` on the server). It
+is not a pipeline stage and the run reads no YAML from it: baseline, new artifacts, hunter facts
+and agent skills (`CS2VIBE_ARTIFACT_DIR`) all use `bin_artifacts/`. Only the IDA hotkeys on the
+local PC read YAML beside the binary; `emit_artifact.py`, `abi_guard.py --fix` and
+`review_issue.py apply` still mirror what they write there for them.
 
 **Where a symbol comes from.** A config entry names a symbol; a `find-<Symbol>` task declares
 that it should exist. Recovery is attempted in this order, cheapest first:
@@ -1182,7 +1185,7 @@ change; anything else is reverted, not swept in.
 ## ALWAYS DO
 
 - **Re-pack snapshot after config changes** — and do not rely on check-contract to catch a stale one: the digest covers the find-tasks, not the `symbols:` lists
-- **Hydrate `bin/` from `bin_artifacts/` after every `git pull`** — `bin/` is untracked and doesn't auto-sync: `cp -ru bin_artifacts/<VER>/. bin/<VER>/`
+- **On the local PC only: hydrate `bin/` from `bin_artifacts/` after every `git pull`** — the IDA hotkeys read YAML beside the binary and `bin/` doesn't auto-sync: `cp -ru bin_artifacts/<VER>/. bin/<VER>/`. The server's run needs no such copy (removed from the run scripts 2026-12-02)
 - **Run `audit_duplicate_va.py` after every hunt round** — catches batch-contamination (same VA under multiple names, the 0x20c2700 incident)
 - **Check `git check-ignore` before committing working files** — missing lists, logs, and alias candidates are now in .gitignore but weren't always
 - **Use `git push` immediately after committing on server** — unpushed commits cause divergent branches that produce messy add/add conflicts later

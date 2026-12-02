@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # CS2VIBE_RUN_PHASES picks the parts of the run (default: all three, in order):
-#   prepare  uv sync, config tables, depot download, binaries, baseline hydration
+#   prepare  uv sync, config tables, depot download, binaries
 #   analyse  the IDA analysis into bin/<VER>/
 #   publish  this platform's artifacts to bin_artifacts/, pack, review issue
 # autopilot prepares once and then analyses linux and windows side by side, so
@@ -114,24 +114,11 @@ uv run download_depot.py -tag "$NEW_VER"
 echo "==> Copying Linux binaries..."
 uv run copy_depot_bin.py -gamever "$NEW_VER" -platform all-platform
 
-# Hydrate baseline symbol YAMLs for signature reuse. bin_artifacts/<OLD_VER> is the
-# published copy of the analysis - a plain copy is all the restore ever achieved, and
-# it avoids the snapshot's config-digest validation (the config legitimately evolves
-# after packing via ensure_local_gamedata_symbols.py injections).
-# -print -quit stops find at the first hit: piping into "grep -q ." made grep close
-# the pipe, find died on SIGPIPE ("find: write error"), and under pipefail the
-# non-zero status inverted the test - so a fully hydrated baseline was re-copied
-# on every run and the failure printed on every run.
-if [ ! -d "bin/${OLD_VER}" ] || [ -z "$(find "bin/${OLD_VER}" -name '*.yaml' -print -quit)" ]; then
-    if [ -d "bin_artifacts/${OLD_VER}" ]; then
-        echo "==> Hydrating baseline bin/${OLD_VER} from bin_artifacts/${OLD_VER}..."
-        mkdir -p "bin/${OLD_VER}"
-        cp -ru bin_artifacts/${OLD_VER}/. "bin/${OLD_VER}/"
-    else
-        echo "⚠️  No baseline for $OLD_VER (bin/ + bin_artifacts/ tomme) - uændrede symboler kræver agent/LLM-analyse."
-    fi
-else
-    echo "==> Baseline bin/${OLD_VER} already hydrated"
+# The baseline is bin_artifacts/<OLD_VER>: relocation, the hunter's facts and the
+# agent skills all read it there. bin/<OLD_VER> holds the binaries and IDBs only; the
+# copy of every baseline YAML into it that used to happen here was read by nothing.
+if [ ! -d "bin_artifacts/${OLD_VER}" ]; then
+    echo "⚠️  No baseline bin_artifacts/${OLD_VER} - unchanged symbols need agent/LLM analysis."
 fi
 fi  # phase prepare
 
