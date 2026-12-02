@@ -742,7 +742,7 @@ def main():
             print("  (Compiler output)")
             print(result["output"])
 
-    if args.layouts:
+    if getattr(args, "layouts", None):
         with open(args.layouts, "w", encoding="utf-8") as handle:
             json.dump(header_layouts, handle, indent=1)
     print("=== done ===")
