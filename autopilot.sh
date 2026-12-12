@@ -618,6 +618,12 @@ elif git ls-files --error-unmatch "gamesymbols/$TAG.yaml" >/dev/null 2>&1; then
         # differences once. Upstream lands after us, hence here and not in the run.
         [ "$DRY" = 1 ] || [ "${AUTOPILOT_UPSTREAM_ARTIFACTS:-1}" = "0" ] \
             || uv run upstream_artifact_check.py -gamever "$TAG" -notify -every 6 2>&1 | tail -1 | while IFS= read -r line; do log "    $line"; done
+        # Valve also ships binaries again under the same PatchVersion, and required_version
+        # does not move then: 14201 was rebuilt on 2026-12-07 while every tick said "already
+        # analysed". Compares the depots' file hashes with the analysed binaries and, when
+        # they differ, checks the published files against the new ones. Reports only; hourly.
+        [ "$DRY" = 1 ] || [ "${AUTOPILOT_REBUILD_CHECK:-1}" = "0" ] \
+            || uv run rebuild_check.py -gamever "$TAG" -notify -every 1 2>&1 | sed -n '1,2p' | while IFS= read -r line; do log "    $line"; done || true
         exit 0
     fi
     FINISH_FILE="$STATE/finish-attempts-$TAG"

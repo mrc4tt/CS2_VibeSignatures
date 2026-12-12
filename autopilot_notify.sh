@@ -26,6 +26,7 @@ case "$OUTCOME" in
     linux-held)     TITLE="CS2 $GAMEVER linux analysed, deploy held for review, windows next" ;;
     linux-analysed) TITLE="CS2 $GAMEVER linux analysed, windows next" ;;
     linux-failed)   TITLE="CS2 $GAMEVER linux early release stopped, windows goes ahead" ;;
+    rebuild)  TITLE="CS2 $GAMEVER rebuilt under the same version" ;;
     *)        TITLE="CS2 $GAMEVER: $OUTCOME" ;;
 esac
 
