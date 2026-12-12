@@ -114,6 +114,10 @@ class IdaBackend:
         return list(idautils.FuncItems(start))
 
     # -- instructions --------------------------------------------------------------
+    def mnem(self, ea):
+        """The mnemonic alone: what a whole-binary pass needs, without caching an Insn each."""
+        return idc.print_insn_mnem(ea) or None
+
     def insn(self, ea):
         cached = self._insn_cache.get(ea)
         if cached is not None:

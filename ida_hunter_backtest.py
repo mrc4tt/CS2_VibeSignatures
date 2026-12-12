@@ -18,7 +18,7 @@ import ida_auto
 import idc
 
 STRATEGIES = ("s_reloc", "s_headreloc", "s_samelayout", "s_vtable", "s_strings", "s_callgraph", "s_calleeheads",
-              "s_neighbour", "s_siblingcallees", "s_consts", "s_slotwindow", "s_dataptr", "s_callchain")
+              "s_neighbour", "s_siblingcallees", "s_consts", "s_slotwindow", "s_dataptr", "s_callchain", "s_shape")
 SIGNATURE = ("s_reloc", "s_headreloc")
 
 

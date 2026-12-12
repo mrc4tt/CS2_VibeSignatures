@@ -41,6 +41,10 @@ MNEM_COUNT = 40
 MIN_SCORE = 0.55
 MAX_SIG_BYTES = 128
 MIN_SIG_BYTES = 24
+# s_shape: an exact 3-gram match, this far ahead of the runner-up in both directions
+SHAPE_MIN_SCORE = 0.999
+SHAPE_MIN_MARGIN = 0.12
+SHAPE_MIN_MNEMS = 8
 GENERIC_STRINGS = {"%s", "%d", "true", "false", "undefined", "count", "slot%d"}
 
 
@@ -948,6 +952,86 @@ def emit_artifact(backend, scan, symbol, rule, out_dir, platform, log=None):
 
 # ----------------------------------------------------------------------------- hunter
 
+class ShapeIndex:
+    """Every function of the live binary by the 3-grams of its first MNEM_COUNT mnemonics,
+    each 3-gram weighted by how rare it is (squared idf, cosine over term sets).
+
+    A common prologue says nothing about which function this is and a rare run of
+    instructions says a lot; difflib in similarity() counts both the same. The baseline side
+    is the `mnem` list the facts already carry, so no new facts are needed. One pass over
+    every function (about 25 s on libserver.so), so it is built on first use and kept on the
+    backend for every Hunter of that binary."""
+
+    def __init__(self, backend):
+        import math
+        mnem_of = getattr(backend, "mnem", None) or (lambda ea: getattr(backend.insn(ea), "mnem", None))
+        self.starts, self.terms, counts = [], [], {}
+        seen = set()
+        for region_start, blob in backend.exec_regions():
+            ea, region_end = backend.next_func(region_start - 1), region_start + len(blob)
+            while ea is not None and ea < region_end and ea not in seen:
+                seen.add(ea)
+                func = backend.get_func(ea)
+                mnems = []
+                if func:
+                    for item in backend.func_items(ea):
+                        if item >= func[1] or len(mnems) >= MNEM_COUNT:
+                            break
+                        mnem = mnem_of(item)
+                        if not mnem:
+                            break
+                        mnems.append(mnem)
+                terms = self.grams(mnems)
+                if terms:
+                    for term in terms:
+                        counts[term] = counts.get(term, 0) + 1
+                    self.starts.append(ea)
+                    self.terms.append(terms)
+                ea = backend.next_func(ea)
+        total = len(self.starts)
+        self.unseen = math.log(1 + total) ** 2
+        self.weight = {term: math.log((1 + total) / count) ** 2 for term, count in counts.items()}
+        self.norm = [math.sqrt(sum(self.weight[t] for t in terms)) for terms in self.terms]
+        self.postings = {}
+        for i, terms in enumerate(self.terms):
+            for term in terms:
+                self.postings.setdefault(term, []).append(i)
+        self.by_start = {ea: i for i, ea in enumerate(self.starts)}
+
+    @staticmethod
+    def grams(mnems):
+        if not mnems:
+            return frozenset()
+        if len(mnems) < 3:
+            return frozenset([tuple(mnems)])
+        return frozenset(zip(mnems, mnems[1:], mnems[2:]))
+
+    def rank(self, mnems, top=3):
+        """[(score, start)] of the live functions closest to a mnemonic list, best first."""
+        import math
+        query = self.grams(mnems)
+        if not query:
+            return []
+        norm = math.sqrt(sum(self.weight.get(t, self.unseen) for t in query))
+        dots = {}
+        for term in query:
+            weight = self.weight.get(term)
+            if weight:
+                for i in self.postings[term]:
+                    dots[i] = dots.get(i, 0.0) + weight
+        best = sorted(((dot / (norm * self.norm[i]), self.starts[i]) for i, dot in dots.items()), reverse=True)
+        return best[:top]
+
+    def cosine(self, mnems, start):
+        """How close one live function is to a mnemonic list, on the same scale as rank()."""
+        import math
+        i, query = self.by_start.get(start), self.grams(mnems)
+        if i is None or not query:
+            return 0.0
+        norm = math.sqrt(sum(self.weight.get(t, self.unseen) for t in query))
+        return sum(self.weight[t] for t in query & self.terms[i]) / (norm * self.norm[i])
+
+
 class Hunter:
     def __init__(self, backend, gamever, module, platform, facts, out_dir, emit=None, dry_run=False, min_score=MIN_SCORE, log=print,
                  scan=None, sister_facts=None):
@@ -1460,6 +1544,40 @@ class Hunter:
         best.sort(reverse=True)
         return [(fn, f"neighbour score {s:.2f}") for s, fn in best[:2] if s >= self.min_score]
 
+    def s_shape(self, symbol, base, artifact):
+        """The one live function with exactly the baseline's instruction 3-grams, when no
+        other live function comes close (margin) and no other baseline symbol fits that
+        function nearly as well (back: the reverse match, against the symbols the facts know).
+
+        Measured before it was allowed to count (hunter_backtest, server, 14200 and 14192
+        against 14201): without the margin the best candidate is the function 87 % of the
+        time - small functions share one shape - and with both gates 0 wrong of 1637 votes.
+        Changed functions are NOT covered: only 11 of those votes scored under 1.0 (one of
+        them wrong, caught by `back`), too few to trust, so anything but an exact match
+        votes nothing. Twins have margin 0 and never vote."""
+        mnems = base.get("mnem") or []
+        if len(mnems) < SHAPE_MIN_MNEMS:
+            return []
+        index = getattr(self.b, "_shape_index", None)
+        if index is None:
+            index = ShapeIndex(self.b)
+            try:
+                self.b._shape_index = index
+            except AttributeError:
+                pass
+        ranked = index.rank(mnems, top=2)
+        if not ranked or ranked[0][0] < SHAPE_MIN_SCORE:
+            return []
+        score, va = ranked[0]
+        margin = score - ranked[1][0] if len(ranked) > 1 else score
+        if margin < SHAPE_MIN_MARGIN:
+            return []
+        rival = max((index.cosine(other.get("mnem") or [], va) for name, other in self.facts["symbols"].items()
+                     if name != symbol and other.get("category") in ("func", "vfunc")), default=0.0)
+        if score - rival < SHAPE_MIN_MARGIN:
+            return []
+        return [(va, f"shape margin {margin:.2f} back {score - rival:.2f}")]
+
     def s_thunk(self, owner):
         target, head = owner.get("thunk_target"), owner.get("head") or []
         if not target or not head:
@@ -1489,7 +1607,7 @@ class Hunter:
         candidates = []
         for strat in (self.s_reloc, self.s_headreloc, self.s_samelayout, self.s_vtable, self.s_strings, self.s_callgraph,
                       self.s_calleeheads, self.s_neighbour, self.s_siblingcallees, self.s_consts, self.s_slotwindow,
-                      self.s_dataptr, self.s_callchain):
+                      self.s_dataptr, self.s_callchain, self.s_shape):
             try:
                 for va, how in strat(symbol, base, artifact):
                     head = self.func_start(va)
@@ -1543,7 +1661,7 @@ class Hunter:
             # 98 % and up for every other family below, and leaving it out cost one decision
             # of 1168. It still votes; it no longer counts as evidence about THIS function.
             if family in ("reloc", "callgraph", "calls", "thunk", "sibling-callees", "consts",
-                          "vtable-window", "callchain"):
+                          "vtable-window", "callchain", "shape"):
                 strong.add(family)
             elif family == "data-ptr":
                 m = re.match(r"data-ptr (\d+)", how)
