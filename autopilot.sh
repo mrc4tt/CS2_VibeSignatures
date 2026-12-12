@@ -33,6 +33,8 @@
 #   AUTOPILOT_BOT_URL=...            the Discord bot's event endpoint (bot/), e.g.
 #                                    http://127.0.0.1:13410/event
 #   AUTOPILOT_BOT_SECRET=...         its shared secret (BOT_EVENT_SECRET in bot/.env)
+#   AUTOPILOT_REBUILD_CHECK=0       do not look for a rebuild that keeps its PatchVersion
+#   AUTOPILOT_REBUILD_ANALYSE=0     report such a rebuild only, never analyse it as <VER>b
 #   AUTOPILOT_IMPACT_PLUGINS=a:b     plugin dirs (colon-separated) for the schema impact
 #                                    report; the CounterStrikeSharp API is always checked
 #   AUTOPILOT_IMPACT_CSS=path        CounterStrikeSharp checkout, default /root/CounterStrikeSharp
@@ -555,6 +557,24 @@ finish_build() {
     fi
 }
 
+# Tags of one PatchVersion in download.yaml: 14201, then 14201b, 14201c, ... for each
+# rebuild that was analysed. sort -V orders them that way.
+rebuild_tags() {  # rebuild_tags <tag>
+    grep -oP '^\s*- tag: "\K'"${1%[a-z]}"'[a-z]?(?=")' download.yaml 2>/dev/null | sort -V
+}
+newest_rebuild_tag() { rebuild_tags "$1" | tail -1; }
+next_rebuild_tag() {  # next_rebuild_tag <tag> -> the first free suffix after the newest, or nothing
+    local base=${1%[a-z]} last letter
+    last=$(newest_rebuild_tag "$1")
+    [ -n "$last" ] || { printf '%s\n' "$base"; return 0; }
+    letter=${last#"$base"}
+    case "$letter" in
+        "") printf '%sb\n' "$base" ;;
+        z)  return 0 ;;
+        *)  printf '%s%s\n' "$base" "$(printf '%s' "$letter" | tr 'a-y' 'b-z')" ;;
+    esac
+}
+
 # ---------------------------------------------------------------- single instance
 exec 9>"$STATE/lock"
 if ! flock -n 9; then
@@ -563,7 +583,9 @@ if ! flock -n 9; then
 fi
 
 # ---------------------------------------------------------------- detect
+TAG_FROM_STEAM=0
 if [ -z "$TAG" ]; then
+    TAG_FROM_STEAM=1
     TAG=$(curl -sL --max-time 10 -A "Mozilla/5.0" \
         "https://api.steampowered.com/ISteamApps/UpToDateCheck/v1/?appid=730&version=0" |
         python3 -c "import sys,json;print(json.load(sys.stdin)['response']['required_version'])" 2>/dev/null || true)
@@ -571,6 +593,13 @@ fi
 if ! [[ "$TAG" =~ ^[0-9]+[a-z]?$ ]]; then
     log "could not determine the current build from Steam; leaving it for the next tick"
     exit 0
+fi
+# Steam only knows the PatchVersion. When this build was analysed again after a rebuild
+# (14201b, see the rebuild check below), that newest tag is the build: its resume state,
+# its markers and its binaries are the ones every later step must look at.
+if [ "$TAG_FROM_STEAM" = 1 ]; then
+    NEWEST_TAG=$(newest_rebuild_tag "$TAG")
+    [ -n "$NEWEST_TAG" ] && TAG=$NEWEST_TAG
 fi
 # Done means committed, not merely packed: run_linux.sh and run_windows.sh each pack
 # the snapshot when they finish, so a build whose chain failed after analysis - or
@@ -622,8 +651,28 @@ elif git ls-files --error-unmatch "gamesymbols/$TAG.yaml" >/dev/null 2>&1; then
         # does not move then: 14201 was rebuilt on 2026-12-07 while every tick said "already
         # analysed". Compares the depots' file hashes with the analysed binaries and, when
         # they differ, checks the published files against the new ones. Reports only; hourly.
-        [ "$DRY" = 1 ] || [ "${AUTOPILOT_REBUILD_CHECK:-1}" = "0" ] \
-            || uv run rebuild_check.py -gamever "$TAG" -notify -every 1 2>&1 | sed -n '1,2p' | while IFS= read -r line; do log "    $line"; done || true
+        #
+        # A rebuild that breaks something published (exit 1) is analysed like a new build,
+        # under the next manifest-suffix tag (14201 -> 14201b): add_gamever.sh pins the
+        # depots' current manifests to it and the chain below runs unchanged. The feed keeps
+        # the newest rebuild per build and CounterStrikeSharp drops the suffix, so servers
+        # get it as this build's files. A rebuild that breaks nothing is not analysed: they
+        # are frequent, and an analysis costs IDA time. AUTOPILOT_REBUILD_ANALYSE=0 leaves
+        # it at the report. No loop: the new tag's own binaries are what the depots carry,
+        # so its check finds nothing changed.
+        if [ "$DRY" != 1 ] && [ "${AUTOPILOT_REBUILD_CHECK:-1}" != "0" ]; then
+            REBUILD_OUT=$(uv run rebuild_check.py -gamever "$TAG" -notify -every 1 2>&1)
+            REBUILD_RC=$?
+            printf '%s\n' "$REBUILD_OUT" | sed -n '1,2p' | while IFS= read -r line; do log "    $line"; done
+            if [ "$REBUILD_RC" = 1 ] && [ "${AUTOPILOT_REBUILD_ANALYSE:-1}" != "0" ]; then
+                NEXT_TAG=$(next_rebuild_tag "$TAG")
+                if [ -n "$NEXT_TAG" ]; then
+                    log "build $TAG was rebuilt and something published no longer holds; analysing it as $NEXT_TAG"
+                    exec "$0" "$NEXT_TAG"
+                fi
+                log "build $TAG was rebuilt but no suffix tag is free; leaving it at the report"
+            fi
+        fi
         exit 0
     fi
     FINISH_FILE="$STATE/finish-attempts-$TAG"
