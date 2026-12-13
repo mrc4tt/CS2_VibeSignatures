@@ -1,0 +1,101 @@
+{
+ "game_version": "14201",
+ "rebuilds": [
+  {
+   "binaries": {
+    "SDL3": {
+     "linux": {
+      "path": "game/bin/linuxsteamrt64/libSDL3.so.0",
+      "sha256": "3e5ce8c0ec93e3b64f3041a3e4e7322988d88691bc1f544869670062ef230ad6"
+     },
+     "windows": {
+      "path": "game/bin/win64/SDL3.dll",
+      "sha256": "e7c0c22aaadc2836242ba001aa488773eceb4609005a7f02464206ca59a86481"
+     }
+    },
+    "engine": {
+     "linux": {
+      "path": "game/bin/linuxsteamrt64/libengine2.so",
+      "sha256": "aae5ad5982d2350ac452a4f536a2ae1723a4d074db163b0bf4edd3e67b1fd402"
+     },
+     "windows": {
+      "path": "game/bin/win64/engine2.dll",
+      "sha256": "8db14ab85e412fc481b9f43c9cba503abb991bca006fec69a677c82ba5d31cb1"
+     }
+    },
+    "filesystem_stdio": {
+     "linux": {
+      "path": "game/bin/linuxsteamrt64/libfilesystem_stdio.so",
+      "sha256": "d2207e5853253bdc17e8474275995ae6a3960050f1ca54ae88592f336b1e285e"
+     },
+     "windows": {
+      "path": "game/bin/win64/filesystem_stdio.dll",
+      "sha256": "11e90baea962399a08f0c84a67144228f75db965b5a3462a435c22f8f8a42199"
+     }
+    },
+    "networksystem": {
+     "linux": {
+      "path": "game/bin/linuxsteamrt64/libnetworksystem.so",
+      "sha256": "e813a864a63db9fd48570b71dc0e5f6bc93528ad68ccc858f927b0e3cbc78489"
+     },
+     "windows": {
+      "path": "game/bin/win64/networksystem.dll",
+      "sha256": "1359574ff1edcfc038ddff423f8d21e5c2f58dd3b762bc16a7334334d2c84dc6"
+     }
+    },
+    "schemasystem": {
+     "linux": {
+      "path": "game/bin/linuxsteamrt64/libschemasystem.so",
+      "sha256": "df48de5070fb259e92c0d41dacccc6a7084eba65c6da3f6b945aafa054e8af19"
+     },
+     "windows": {
+      "path": "game/bin/win64/schemasystem.dll",
+      "sha256": "d7869c7e7a4214f14b199e5c4f154c8ac15e8aaea57942a5e5eda1a859409e21"
+     }
+    },
+    "server": {
+     "linux": {
+      "path": "game/csgo/bin/linuxsteamrt64/libserver.so",
+      "sha256": "39a9bd7851e719cb55035ad29de597e8001a25249ab3ca8f484534873af9d0ed"
+     },
+     "windows": {
+      "path": "game/csgo/bin/win64/server.dll",
+      "sha256": "8bf90948f94ff516a5ca6566d3365baaca9815a0d64d8a9194bbdfd9d5532cfd"
+     }
+    },
+    "tier0": {
+     "linux": {
+      "path": "game/bin/linuxsteamrt64/libtier0.so",
+      "sha256": "d0b77c7c5631591197e0148d9e18aaed3c34e737fe8af65aad5e8698e834bd24"
+     },
+     "windows": {
+      "path": "game/bin/win64/tier0.dll",
+      "sha256": "0bcd160dfa72d9f97fbf85095d59baad18fca61f20d840e83a5bd9f7635d5c32"
+     }
+    },
+    "worldrenderer": {
+     "linux": {
+      "path": "game/bin/linuxsteamrt64/libworldrenderer.so",
+      "sha256": "1dafebc09691a60e7cfa0a460eeac30efd312d363515a41a8588802733d518b1"
+     },
+     "windows": {
+      "path": "game/bin/win64/worldrenderer.dll",
+      "sha256": "6fb802d58cb40411c10e3d1c85c8502078f5111a11b720809479d180e052343c"
+     }
+    }
+   },
+   "manifests": {
+    "2347771": "2136505413518053377",
+    "2347773": "3928186611856118819"
+   },
+   "rebuilt": [
+    "engine2.dll",
+    "libengine2.so",
+    "libserver.so",
+    "server.dll"
+   ],
+   "verified_at": "2026-12-13T12:55:33Z"
+  }
+ ],
+ "schema_version": 1
+}
