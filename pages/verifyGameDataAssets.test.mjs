@@ -11,6 +11,7 @@ import {
   verifyManifestSignature,
   verifyRemoteGameDataAssets,
   writeGameDataVerificationManifest,
+  verifyBinarySets,
 } from './verifyGameDataAssets.mjs'
 
 const temporaryRoots = []
@@ -184,6 +185,21 @@ describe('gamedata asset verification', () => {
 
     await rm(join(dist, 'builds', '14178'), { recursive: true })
     await expect(verify()).rejects.toThrow(/do not match the index/)
+  })
+
+  it('accepts well-formed binary sets and refuses a list that would stop every server', () => {
+    const sha = 'a'.repeat(64)
+    expect(() => verifyBinarySets(undefined, 'm')).not.toThrow()
+    const so = 'game/csgo/bin/linuxsteamrt64/libserver.so'
+    expect(() => verifyBinarySets([{ source: 'analysed', linux: { [so]: sha } }, { source: 'rebuild', windows: { 'game/csgo/bin/win64/server.dll': sha } }], 'm')).not.toThrow()
+    expect(() => verifyBinarySets([], 'm')).toThrow(/non-empty list or absent/)
+    expect(() => verifyBinarySets({}, 'm')).toThrow(/non-empty list or absent/)
+    expect(() => verifyBinarySets([{ source: 'guess', linux: { [so]: sha } }], 'm')).toThrow(/has no source/)
+    expect(() => verifyBinarySets([{ source: 'analysed' }], 'm')).toThrow(/lists no platform/)
+    expect(() => verifyBinarySets([{ source: 'analysed', linux: {} }], 'm')).toThrow(/lists no file/)
+    expect(() => verifyBinarySets([{ source: 'analysed', linux: { [so]: 'short' } }], 'm')).toThrow(/has no sha256/)
+    expect(() => verifyBinarySets([{ source: 'analysed', linux: { server: sha } }], 'm')).toThrow(/not a path under game/)
+    expect(() => verifyBinarySets([{ source: 'analysed', linux: { 'game/../etc/passwd': sha } }], 'm')).toThrow(/not a path under game/)
   })
 
   it('checks latest/manifest.json.sig against the signing key, and can require one', async () => {

@@ -32,6 +32,81 @@ interface LoadedGameData {
   index: GameDataIndex
   assets: Map<string, EncodedAsset>
   sourceFiles: string[]
+  /** Per game version: the binary sets its files are vouched for (see BinarySet). */
+  binaries: Map<string, BinarySet[]>
+}
+
+/**
+ * The binaries a build's gamedata is known to hold on: per platform, sha256 by
+ * the file's path in the install (game/csgo/bin/linuxsteamrt64/libserver.so),
+ * which is how a server finds its own copy to hash. A game version names a PatchVersion, and Valve ships binaries again
+ * under the same one, so the version alone does not say which binaries a server
+ * runs. Two sources:
+ *
+ *   analysed  binary_locks/<version>.json: what the analysis ran on
+ *   rebuild   binary_rebuilds/<version>.json: a later rebuild of the same
+ *             version that rebuild_check.py verified every published file against
+ *
+ * CounterStrikeSharp compares its own files with these and holds back an update
+ * whose manifest lists sets but none that matches.
+ */
+export interface BinarySet {
+  source: 'analysed' | 'rebuild'
+  linux?: Record<string, string>
+  windows?: Record<string, string>
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/
+const BINARY_PATH = /^game\/[A-Za-z0-9_.\-/]+$/
+
+function binarySet(source: BinarySet['source'], binaries: unknown, origin: string): BinarySet | undefined {
+  if (typeof binaries !== 'object' || binaries === null || Array.isArray(binaries)) throw new Error(`${origin}: binaries is not an object`)
+  const set: BinarySet = { source }
+  for (const [module, platforms] of Object.entries(binaries as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))) {
+    if (typeof platforms !== 'object' || platforms === null) throw new Error(`${origin}: ${module} is not an object`)
+    for (const platform of ['linux', 'windows'] as const) {
+      const entry = (platforms as Record<string, unknown>)[platform]
+      if (entry === undefined) continue
+      const { sha256, path } = (entry ?? {}) as { sha256?: unknown; path?: unknown }
+      if (typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) throw new Error(`${origin}: ${module}.${platform} has no sha256`)
+      if (typeof path !== 'string' || !BINARY_PATH.test(path) || path.includes('..')) {
+        throw new Error(`${origin}: ${module}.${platform} has no path under game/`)
+      }
+      ;(set[platform] ??= {})[path] = sha256
+    }
+  }
+  return set.linux || set.windows ? set : undefined
+}
+
+async function readJsonIfPresent(path: string): Promise<unknown | undefined> {
+  let text: string
+  try {
+    text = await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+  return JSON.parse(text)
+}
+
+/** The binary sets of one game version, analysed first; empty when it has no lock. */
+export async function loadBinarySets(locksDirectory: string, rebuildsDirectory: string, gameVersion: string): Promise<BinarySet[]> {
+  const sets: BinarySet[] = []
+  const lockPath = join(locksDirectory, `${gameVersion}.json`)
+  const lock = await readJsonIfPresent(lockPath) as { binaries?: unknown } | undefined
+  if (lock === undefined) return sets
+  const analysed = binarySet('analysed', lock.binaries, lockPath)
+  if (analysed) sets.push(analysed)
+  const rebuildsPath = join(rebuildsDirectory, `${gameVersion}.json`)
+  const rebuilds = await readJsonIfPresent(rebuildsPath) as { rebuilds?: unknown } | undefined
+  if (rebuilds !== undefined) {
+    if (!Array.isArray(rebuilds.rebuilds)) throw new Error(`${rebuildsPath}: rebuilds is not a list`)
+    for (const [index, rebuild] of rebuilds.rebuilds.entries()) {
+      const set = binarySet('rebuild', (rebuild as { binaries?: unknown } | null)?.binaries, `${rebuildsPath}[${index}]`)
+      if (set) sets.push(set)
+    }
+  }
+  return sets
 }
 
 function posixRelative(root: string, path: string): string {
@@ -102,7 +177,12 @@ export async function loadGameDataAssets(gamedataDirectory: string): Promise<Loa
   const assets = new Map<string, EncodedAsset>()
   const sourceFiles: string[] = []
   const versions: GameDataIndexVersion[] = []
+  const binaries = new Map<string, BinarySet[]>()
+  const locksDirectory = join(dirname(gamedataDirectory), 'binary_locks')
+  const rebuildsDirectory = join(dirname(gamedataDirectory), 'binary_rebuilds')
   for (const version of versionDirectories) {
+    const sets = await loadBinarySets(locksDirectory, rebuildsDirectory, version.gameVersion)
+    if (sets.length > 0) binaries.set(version.gameVersion, sets)
     const files = (await walkFiles(version.path))
       .filter((path) => !skipped.has(posixRelative(version.path, path).split('/')[0]!))
     sourceFiles.push(...files)
@@ -173,7 +253,7 @@ export async function loadGameDataAssets(gamedataDirectory: string): Promise<Loa
 
   const index: GameDataIndex = { schemaVersion: 1, versions }
   validateGameDataIndex(index)
-  return { index, assets, sourceFiles }
+  return { index, assets, sourceFiles, binaries }
 }
 
 /**
@@ -208,12 +288,16 @@ export interface LatestGameDataFile {
 export interface LatestGameDataManifest {
   schemaVersion: 1
   gameVersion: string
+  /** Left out for a build without a binary lock; a consumer then has nothing to compare. */
+  binaries?: BinarySet[]
   files: LatestGameDataFile[]
 }
 
+type PublishableGameData = Pick<LoadedGameData, 'index' | 'assets'> & Partial<Pick<LoadedGameData, 'binaries'>>
+
 type BuiltGameData = { manifest: LatestGameDataManifest; files: Map<string, Uint8Array> }
 
-export function buildLatestGameData(loaded: Pick<LoadedGameData, 'index' | 'assets'>): BuiltGameData {
+export function buildLatestGameData(loaded: PublishableGameData): BuiltGameData {
   const newest = loaded.index.versions[0]
   if (!newest) throw new Error('gamedata index has no versions to publish as latest')
   return buildVersionGameData(loaded, newest, LATEST_DIRECTORY)
@@ -237,7 +321,7 @@ export function buildKey(gameVersion: string): string {
   return gameVersion.replace(/[a-z]+$/, '')
 }
 
-export function buildPerBuildGameData(loaded: Pick<LoadedGameData, 'index' | 'assets'>): Map<string, BuiltGameData> {
+export function buildPerBuildGameData(loaded: PublishableGameData): Map<string, BuiltGameData> {
   const out = new Map<string, BuiltGameData>()
   // index.versions is newest first, so the first version seen for a key is its newest rebuild.
   for (const version of loaded.index.versions) {
@@ -248,7 +332,7 @@ export function buildPerBuildGameData(loaded: Pick<LoadedGameData, 'index' | 'as
 }
 
 function buildVersionGameData(
-  loaded: Pick<LoadedGameData, 'index' | 'assets'>,
+  loaded: PublishableGameData,
   newest: LoadedGameData['index']['versions'][number],
   directory: string,
 ): BuiltGameData {
@@ -272,7 +356,12 @@ function buildVersionGameData(
     })
   }
   entries.sort((left, right) => left.url.localeCompare(right.url))
-  return { manifest: { schemaVersion: 1, gameVersion: newest.gameVersion, files: entries }, files }
+  // binaries goes before files, so the short part a person reads first says which binaries these are for.
+  const binaries = loaded.binaries?.get(newest.gameVersion)
+  const manifest: LatestGameDataManifest = binaries?.length
+    ? { schemaVersion: 1, gameVersion: newest.gameVersion, binaries, files: entries }
+    : { schemaVersion: 1, gameVersion: newest.gameVersion, files: entries }
+  return { manifest, files }
 }
 
 /**

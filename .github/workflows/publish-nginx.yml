@@ -21,6 +21,8 @@ on:
       - 'gamesymbols/**'
       - 'deployments/**'
       - 'diagnostics/**'
+      - 'binary_locks/**'
+      - 'binary_rebuilds/**'
       - '.github/workflows/publish-nginx.yml'
   workflow_dispatch:
 

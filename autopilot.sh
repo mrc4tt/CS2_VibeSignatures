@@ -661,9 +661,24 @@ elif git ls-files --error-unmatch "gamesymbols/$TAG.yaml" >/dev/null 2>&1; then
         # it at the report. No loop: the new tag's own binaries are what the depots carry,
         # so its check finds nothing changed.
         if [ "$DRY" != 1 ] && [ "${AUTOPILOT_REBUILD_CHECK:-1}" != "0" ]; then
-            REBUILD_OUT=$(uv run rebuild_check.py -gamever "$TAG" -notify -every 1 2>&1)
+            REBUILD_OUT=$(uv run rebuild_check.py -gamever "$TAG" -notify -record -every 1 2>&1)
             REBUILD_RC=$?
             printf '%s\n' "$REBUILD_OUT" | sed -n '1,2p' | while IFS= read -r line; do log "    $line"; done
+            # A rebuild that holds is recorded with its binaries' sha256s, and the feed
+            # manifest lists them beside the analysed set. CounterStrikeSharp holds an update
+            # back on binaries the manifest does not list, so until this is published every
+            # server on the rebuild stops taking this build's updates: commit, push and
+            # publish it now, not with the next build.
+            REBUILDS_FILE="binary_rebuilds/$TAG.json"
+            if [ -n "$(git status --porcelain -- "$REBUILDS_FILE" 2>/dev/null)" ]; then
+                git add -- "$REBUILDS_FILE"
+                if git commit -q -m "chore($TAG): record a verified rebuild's binaries" -- "$REBUILDS_FILE" && sync_push; then
+                    log "    recorded the rebuilt binaries for the feed manifest and pushed"
+                    dispatch_pages
+                else
+                    log "    could not commit or push $REBUILDS_FILE: ${PUSH_ERROR:-commit failed}"
+                fi
+            fi
             if [ "$REBUILD_RC" = 1 ] && [ "${AUTOPILOT_REBUILD_ANALYSE:-1}" != "0" ]; then
                 NEXT_TAG=$(next_rebuild_tag "$TAG")
                 if [ -n "$NEXT_TAG" ]; then

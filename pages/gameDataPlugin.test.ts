@@ -155,6 +155,49 @@ describe('gameDataPlugin asset loading', () => {
     expect(buildKey('14196')).toBe('14196')
   })
 
+  it('lists the binaries a build is vouched for: the analysed set, then verified rebuilds', async () => {
+    const root = await temporaryRoot()
+    const gamedata = join(root, 'gamedata')
+    const locks = join(root, 'binary_locks')
+    await mkdir(locks, { recursive: true })
+    const path = 'CounterStrikeSharp/config/addons/counterstrikesharp/gamedata/gamedata.json'
+    await writePayload(gamedata, '14178', path, '{}\n')
+    await writePayload(gamedata, '14178b', path, '{ }\n')
+    await writePayload(gamedata, '14180', path, '{  }\n')
+    const sha = (letter: string) => letter.repeat(64)
+    // 14178 has a lock too, but builds/14178/ serves 14178b's files and so 14178b's binaries only.
+    const so = 'game/csgo/bin/linuxsteamrt64/libserver.so'
+    const dll = 'game/csgo/bin/win64/server.dll'
+    const engine = 'game/bin/linuxsteamrt64/libengine2.so'
+    await writeFile(join(locks, '14178.json'), JSON.stringify({ binaries: { server: { linux: { sha256: sha('0'), path: so } } } }))
+    await writeFile(join(locks, '14178b.json'), JSON.stringify({
+      binaries: {
+        server: { linux: { sha256: sha('a'), path: so }, windows: { sha256: sha('b'), path: dll } },
+        engine: { linux: { sha256: sha('c'), path: engine } },
+      },
+    }))
+    await mkdir(join(root, 'binary_rebuilds'), { recursive: true })
+    await writeFile(join(root, 'binary_rebuilds', '14178b.json'), JSON.stringify({
+      rebuilds: [{ binaries: { server: { linux: { sha256: sha('d'), path: so } }, engine: { linux: { sha256: sha('c'), path: engine } } } }],
+    }))
+
+    const loaded = await loadGameDataAssets(gamedata)
+    const builds = buildPerBuildGameData(loaded)
+
+    expect(builds.get('14178')!.manifest.binaries).toEqual([
+      { source: 'analysed', linux: { [engine]: sha('c'), [so]: sha('a') }, windows: { [dll]: sha('b') } },
+      { source: 'rebuild', linux: { [engine]: sha('c'), [so]: sha('d') } },
+    ])
+    // No lock for 14180: the field is absent, not an empty list.
+    expect('binaries' in buildLatestGameData(loaded).manifest).toBe(false)
+    expect(Object.keys(builds.get('14178')!.manifest)).toEqual(['schemaVersion', 'gameVersion', 'binaries', 'files'])
+
+    await writeFile(join(locks, '14180.json'), JSON.stringify({ binaries: { server: { linux: { sha256: 'nope', path: so } } } }))
+    await expect(loadGameDataAssets(gamedata)).rejects.toThrow(/server\.linux has no sha256/)
+    await writeFile(join(locks, '14180.json'), JSON.stringify({ binaries: { server: { linux: { sha256: sha('e'), path: '../libserver.so' } } } }))
+    await expect(loadGameDataAssets(gamedata)).rejects.toThrow(/has no path under game/)
+  })
+
   it('refuses to flatten two files of one plugin onto the same latest URL', async () => {
     const root = await temporaryRoot()
     await writePayload(root, '14180', 'Plugin/a/data.json', '{}\n')

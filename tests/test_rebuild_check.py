@@ -75,3 +75,44 @@ def test_judge_entry_reports_a_dead_signature_and_a_moved_struct_offset():
               "platforms": {"linux": {"status": "match", "value": 616, "insn": "mismatch"},
                             "windows": {"status": "match", "value": 616, "insn": "ok"}}}
     assert R.judge_entry(offset) == [("linux", "offset 616: instruction mismatch")]
+
+
+def test_record_rebuild_writes_the_full_set_once(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "binary_locks").mkdir()
+    (tmp_path / "binary_locks" / "14201.json").write_text(
+        '{"binaries": {"tier0": {"linux": {"sha256": "x", "path": "game/bin/linuxsteamrt64/libtier0.so"}}}}')
+    new_root = tmp_path / "rebuilt"
+    for module, name, content in (("server", "libserver.so", b"new server"), ("server", "server.dll", b"new dll"),
+                                  ("tier0", "libtier0.so", b"same tier0")):
+        (new_root / module).mkdir(parents=True, exist_ok=True)
+        (new_root / module / name).write_bytes(content)
+    (new_root / "server" / "libserver.so.i64").write_bytes(b"not a binary")
+    manifests = {"2347773": ("111", {}), "2347771": ("222", {})}
+    changed = [("server", "libserver.so", "linux", "2347773", "game/csgo/bin/linuxsteamrt64/libserver.so"),
+               ("server", "server.dll", "windows", "2347771", "game/csgo/bin/win64/server.dll")]
+
+    assert not R.is_recorded("14201", manifests)
+    assert R.record_rebuild("14201", manifests, str(new_root), changed) is True
+    assert R.is_recorded("14201", manifests)
+    # A second verification of the same rebuild adds nothing.
+    assert R.record_rebuild("14201", manifests, str(new_root), changed) is False
+
+    assert (tmp_path / "binary_rebuilds" / "14201.json").is_file()
+    data = R.load_rebuilds("14201")
+    assert data["game_version"] == "14201" and len(data["rebuilds"]) == 1
+    entry = data["rebuilds"][0]
+    assert entry["manifests"] == {"2347771": "222", "2347773": "111"}
+    assert entry["rebuilt"] == ["libserver.so", "server.dll"]
+    assert entry["binaries"] == {
+        "server": {"linux": {"sha256": hashlib.sha256(b"new server").hexdigest(),
+                             "path": "game/csgo/bin/linuxsteamrt64/libserver.so"},
+                   "windows": {"sha256": hashlib.sha256(b"new dll").hexdigest(),
+                               "path": "game/csgo/bin/win64/server.dll"}},
+        # not rebuilt: hashed all the same, its path taken from the analysed lock
+        "tier0": {"linux": {"sha256": hashlib.sha256(b"same tier0").hexdigest(),
+                            "path": "game/bin/linuxsteamrt64/libtier0.so"}},
+    }
+    # Another rebuild of the same version is a second entry.
+    assert R.record_rebuild("14201", {"2347773": ("333", {})}, str(new_root), changed[:1]) is True
+    assert len(R.load_rebuilds("14201")["rebuilds"]) == 2

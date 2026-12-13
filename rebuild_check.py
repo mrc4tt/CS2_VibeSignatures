@@ -25,11 +25,16 @@ What this does, between builds:
      Stored addresses are not compared: they belong to the analysed binary and move
      in any rebuild, so the verifier's func/sig/rtti address checks say nothing here.
   4. tells the admin channel once per rebuild: what changed and whether the
-     published files still hold. It changes nothing and publishes nothing; a rebuild
-     that breaks something needs a person, because the chain analyses one binary set
-     per PatchVersion.
+     published files still hold,
+  5. with -record, when everything holds: writes the rebuilt set's sha256s to
+     binary_rebuilds/<gamever>.json. The feed manifest lists them next to the
+     analysed set, and CounterStrikeSharp holds an update back on a server whose
+     binaries are in neither list. Without this entry every server on the rebuild
+     would stop taking this build's updates, so the autopilot commits and publishes
+     the file as soon as it appears. Nothing is recorded for a rebuild with findings:
+     that one is analysed again as <gamever>b, with a lock of its own.
 
-Usage: rebuild_check.py -gamever 14201 [-notify] [-every HOURS] [-keep]
+Usage: rebuild_check.py -gamever 14201 [-notify] [-record] [-every HOURS] [-keep]
 Exit code: 0 no rebuild or everything holds, 1 something published is broken,
 2 the check itself could not run.
 """
@@ -58,6 +63,80 @@ MANIFEST_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+([0-9a-f]{40})\s+(\d+)\s+(.+?)\s
 SIGNATURE_OK = {"ok", "ok-globalref", "ok-midfunction", "match"}
 # Verdicts that say nothing about the rebuild (no binary, not shipped on this platform, ...).
 NOT_JUDGED = {"-", "no-binary", "not-shipped", "no-reference", "symbol-name", "patch-unverifiable"}
+
+
+# Not under binary_locks/: bin_artifact_contract.py accepts exactly one <gamever>.json per
+# configured build there and nothing else.
+REBUILDS_DIR = "binary_rebuilds"
+
+
+def rebuilds_path(gamever):
+    return os.path.join(REBUILDS_DIR, f"{gamever}.json")
+
+
+def load_rebuilds(gamever):
+    try:
+        with open(rebuilds_path(gamever), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {"schema_version": 1, "game_version": gamever, "rebuilds": []}
+    data.setdefault("rebuilds", [])
+    return data
+
+
+def is_recorded(gamever, manifests):
+    wanted = {depot: manifest_id for depot, (manifest_id, _) in manifests.items()}
+    return any(entry.get("manifests") == wanted for entry in load_rebuilds(gamever)["rebuilds"])
+
+
+def record_rebuild(gamever, manifests, new_root, changed):
+    """Append the verified rebuild's binary set (every analysed module, rebuilt or not).
+
+    Same shape per module as binary_locks/<gamever>.json, so the feed reads both alike.
+    -> True when the file changed.
+    """
+    if is_recorded(gamever, manifests):
+        return False
+    paths = {(module, name): depot_path for module, name, _platform, _depot, depot_path in changed}
+    try:
+        with open(os.path.join("binary_locks", f"{gamever}.json"), encoding="utf-8") as handle:
+            lock = json.load(handle).get("binaries", {})
+    except (OSError, ValueError):
+        lock = {}
+    binaries = {}
+    for module in sorted(os.listdir(new_root)):
+        folder = os.path.join(new_root, module)
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            if not BINARY_RE.search(name):
+                continue
+            platform = platform_of(name)
+            entry = {"sha256": sha256_of(os.path.join(folder, name))}
+            # The path is how a server finds its own copy; a binary without one cannot be compared.
+            path = paths.get((module, name)) or lock.get(module, {}).get(platform, {}).get("path")
+            if not path:
+                continue
+            entry["path"] = path
+            binaries.setdefault(module, {})[platform] = entry
+    data = load_rebuilds(gamever)
+    data["rebuilds"].append({
+        "manifests": {depot: manifest_id for depot, (manifest_id, _) in sorted(manifests.items())},
+        "verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "rebuilt": sorted(name for _module, name, *_ in changed),
+        "binaries": binaries,
+    })
+    os.makedirs(REBUILDS_DIR, exist_ok=True)
+    with open(rebuilds_path(gamever), "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=1, sort_keys=True)
+        handle.write("\n")
+    return True
+
+
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def sha1_of(path):
@@ -288,6 +367,8 @@ def main():
     parser.add_argument("-gamedatadir", default="gamedata")
     parser.add_argument("-notify", action="store_true", help="tell the admin channel once per rebuild, keep state")
     parser.add_argument("-every", type=float, default=0, help="with -notify: at most once per this many hours")
+    parser.add_argument("-record", action="store_true",
+                        help="when everything holds, add the rebuilt set to binary_rebuilds/<gamever>.json")
     parser.add_argument("-keep", action="store_true", help="keep the downloaded binaries under .autopilot/rebuild/")
     args = parser.parse_args()
 
@@ -322,7 +403,9 @@ def main():
         return 0
 
     names = ", ".join(sorted(name for _, name, *_ in changed))
-    if args.notify and state.get(args.gamever, {}).get("rebuild") == rebuild_id:
+    # A rebuild reported before -record existed is verified again, once, to get its hashes.
+    unrecorded = args.record and not state.get(args.gamever, {}).get("broken") and not is_recorded(args.gamever, manifests)
+    if args.notify and state.get(args.gamever, {}).get("rebuild") == rebuild_id and not unrecorded:
         previous = state[args.gamever]
         print(f"rebuild_check {args.gamever}: rebuild already reported ({names}): {previous.get('verdict')}")
         return 1 if previous.get("broken") else 0
@@ -334,6 +417,8 @@ def main():
         _old, new = download_changed(changed, manifests, workdir, args.gamever, args.bindir)
         findings = vtable_findings(workdir, args.gamever, platforms, modules)
         checked, lines = gamedata_findings(new, workdir, args.gamever, args.gamedatadir, platforms)
+        recorded = bool(args.record and not findings and not lines
+                        and record_rebuild(args.gamever, manifests, new, changed))
     except RuntimeError as error:
         print(f"rebuild_check {args.gamever}: rebuilt ({names}) but could not be checked: {error}")
         return 2
@@ -349,11 +434,13 @@ def main():
                          + ["", "the feed still carries the files made for the earlier binaries - look at these by hand"])
     else:
         verdict = f"every vtable of {', '.join(modules)} is unchanged and all {checked} published gamedata file(s) still resolve"
-        body = "\n".join([head, verdict, "nothing was changed or published"])
+        body = "\n".join([head, verdict, f"recorded in {rebuilds_path(args.gamever)} for the feed manifest" if recorded
+                          else "nothing was changed or published"])
     print(f"rebuild_check {args.gamever}: {head}\n{verdict}" + ("\n" + "\n".join(findings) if findings else ""))
 
+    already_told = state.get(args.gamever, {}).get("rebuild") == rebuild_id
     if args.notify:
-        if os.access("./autopilot_notify.sh", os.X_OK):
+        if os.access("./autopilot_notify.sh", os.X_OK) and not already_told:
             subprocess.run(["./autopilot_notify.sh", "rebuild", args.gamever, body[:1700]])
         state[args.gamever] = {"rebuild": rebuild_id, "binaries": sorted(name for _, name, *_ in changed),
                                "verdict": verdict, "broken": bool(findings), "at": int(time.time())}

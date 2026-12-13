@@ -12,6 +12,30 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+/**
+ * manifest.binaries is optional (a build without a binary lock has none). When it is
+ * there CounterStrikeSharp holds an update back unless one set matches the server, so
+ * a malformed or empty list would stop every server: refuse to publish one.
+ */
+export function verifyBinarySets(binaries, manifestPath) {
+  if (binaries === undefined) return
+  if (!Array.isArray(binaries) || binaries.length === 0) throw new Error(`${manifestPath}: binaries must be a non-empty list or absent`)
+  for (const [index, set] of binaries.entries()) {
+    const source = `${manifestPath}: binaries[${index}]`
+    if (!isObject(set) || (set.source !== 'analysed' && set.source !== 'rebuild')) throw new Error(`${source} has no source`)
+    if (!isObject(set.linux) && !isObject(set.windows)) throw new Error(`${source} lists no platform`)
+    for (const platform of ['linux', 'windows']) {
+      if (set[platform] === undefined) continue
+      const modules = isObject(set[platform]) ? Object.entries(set[platform]) : []
+      if (modules.length === 0) throw new Error(`${source}.${platform} lists no file`)
+      for (const [path, sha256] of modules) {
+        if (!/^game\/[A-Za-z0-9_.\-/]+$/.test(path) || path.includes('..')) throw new Error(`${source}.${platform}: ${path} is not a path under game/`)
+        if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256)) throw new Error(`${source}.${platform}: ${path} has no sha256`)
+      }
+    }
+  }
+}
+
 function isObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -235,6 +259,7 @@ async function verifyVersionDirectory(latestDirectory, newest, indexPath, source
   if (manifest.gameVersion !== newest.gameVersion) {
     throw new Error(`${manifestPath}: gameVersion ${manifest.gameVersion} is not the ${label} build ${newest.gameVersion}`)
   }
+  verifyBinarySets(manifest.binaries, manifestPath)
   if (manifest.files.length !== expected.size) throw new Error(`${manifestPath}: file inventory does not match ${newest.gameVersion}`)
   for (const file of manifest.files) {
     const want = isObject(file) ? expected.get(file.url) : undefined
