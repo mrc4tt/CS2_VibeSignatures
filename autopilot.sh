@@ -304,6 +304,13 @@ dispatch_pages() {
     # a fine-grained PAT without actions:write, and gh prefers it - so every
     # dispatch from systemd failed with "HTTP 403: Resource not accessible by
     # personal access token" while the same command worked from a shell.
+    # GitHub Pages is only the standby: publish-nginx.yml publishes sig.miksen.me on
+    # the push itself. With deploy-pages.yml disabled on GitHub (its CDN check cannot
+    # pass while it is not what serves the site) there is nothing to dispatch, and
+    # every build warned "could not dispatch".
+    local state
+    state=$(env -u GITHUB_TOKEN -u GH_TOKEN gh api "repos/$slug/actions/workflows/deploy-pages.yml" --jq .state 2>/dev/null || true)
+    case "$state" in disabled_*) return 0 ;; esac
     local ref; ref=$(git rev-parse --abbrev-ref HEAD)
     if command -v gh >/dev/null 2>&1 \
             && { env -u GITHUB_TOKEN -u GH_TOKEN gh workflow run deploy-pages.yml -R "$slug" --ref "$ref" >/dev/null 2>&1 \
