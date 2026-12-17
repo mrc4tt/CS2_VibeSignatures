@@ -12,6 +12,12 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")" && pwd)"
 
+# git's https credential helper here is `gh auth git-credential`, and gh prefers
+# GITHUB_TOKEN/GH_TOKEN over its stored login. Under systemd .env supplies a token
+# that may not push to the plugin repos: 14202 failed 6 resumes with 403 on
+# CleanerCS2 and MultiAddonManager while the same push worked from a shell.
+unset GITHUB_TOKEN GH_TOKEN
+
 GAMEVER="${1:-}"
 if [ -z "$GAMEVER" ]; then
     GAMEVER="$(ls -1 "$REPO/gamedata" | grep -E '^[0-9]+[a-z]?$' | sort -V | tail -1)"
@@ -213,6 +219,7 @@ commit_push() {  # commit_push <repo> <path inside repo>
         return 0
     fi
     git -C "$repo" rebase --abort 2>/dev/null || true
+    git -C "$repo" push origin "$branch" 2>&1 | tail -3 | sed 's/^/     /' || true
     echo "  ❌ push failed: cd $repo && git status -sb && git pull --rebase && git push"
     PUSH_FAILED="$PUSH_FAILED $repo"
 }
