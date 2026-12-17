@@ -176,7 +176,7 @@ jobs:
       # The deploy job reads this back to learn whether the custom domain is
       # answered by GitHub Pages at all (see "Is the domain served by Pages?").
       - name: Stamp the artifact with this run
-        run: echo "${{ github.run_id }}-${{ github.run_attempt }}" > pages/dist/pages-run.txt
+        run: echo "${{ github.run_id }}-${{ github.run_attempt }}" > dist/pages-run.txt
       - uses: actions/upload-pages-artifact@v5
         with:
           path: pages/dist
