@@ -40,6 +40,8 @@
 #   AUTOPILOT_IMPACT_CSS=path        CounterStrikeSharp checkout, default /root/CounterStrikeSharp
 #   AUTOPILOT_HL2SDK=0               do not bump hl2sdk_cs2 to the fork's cs2 head, nor
 #                                    report CounterStrikeSharp's hl2sdk lagging behind it
+#   AUTOPILOT_SDK_NEWS=0             do not report what the build or alliedmodders/s2sdk has
+#                                    that the hl2sdk fork lacks (sdk_news_check.py)
 #   AUTOPILOT_SDK_ABI_FIX=0          only report an hl2sdk header the build broke; do not
 #                                    have sdk_abi_fix.sh open the pull request that fixes it
 #   AUTOPILOT_SDK_ABI_MERGE=0        open that pull request but leave the merge to a person
@@ -654,6 +656,10 @@ elif git ls-files --error-unmatch "gamesymbols/$TAG.yaml" >/dev/null 2>&1; then
         # differences once. Upstream lands after us, hence here and not in the run.
         [ "$DRY" = 1 ] || [ "${AUTOPILOT_UPSTREAM_ARTIFACTS:-1}" = "0" ] \
             || uv run upstream_artifact_check.py -gamever "$TAG" -notify -every 6 2>&1 | tail -1 | while IFS= read -r line; do log "    $line"; done
+        # What alliedmodders/s2sdk committed that the fork lacks, and what this build has that
+        # the SDK's headers do not (sdk_news_check.py). Reports only; hourly, each finding once.
+        [ "$DRY" = 1 ] || [ "${AUTOPILOT_SDK_NEWS:-1}" = "0" ] \
+            || python3 sdk_news_check.py "$TAG" -notify -every 1 2>&1 | head -1 | while IFS= read -r line; do log "    $line"; done
         # Valve also ships binaries again under the same PatchVersion, and required_version
         # does not move then: 14201 was rebuilt on 2026-12-07 while every tick said "already
         # analysed". Compares the depots' file hashes with the analysed binaries and, when
@@ -1170,6 +1176,17 @@ if [ "${AUTOPILOT_SDK_ABI:-1}" != "0" ]; then
            fi ;;
         *) log "    sdk abi check could not run: $(head -1 "$SDK_ABI_OUT")" ;;
     esac
+fi
+
+# What sdk_abi_check.sh cannot see: constants and interface versions this build has that the
+# fork's headers lack, and upstream SDK commits not in the fork (14202's "binary_z3" KV3
+# encoding passed the vtable check). Not a gate; each finding reaches the channel once.
+# AUTOPILOT_SDK_NEWS=0 turns it off.
+if [ "${AUTOPILOT_SDK_NEWS:-1}" != "0" ]; then
+    SDK_NEWS_OUT="$STATE/sdk-news-$TAG.txt"
+    log "==> looking for what this build has that the hl2sdk fork lacks"
+    python3 sdk_news_check.py "$TAG" -notify > "$SDK_NEWS_OUT" 2>&1
+    log "    $(head -1 "$SDK_NEWS_OUT")"
 fi
 
 # Follow the plugins' own gamedata files before generating: a plugin that added, renamed or
