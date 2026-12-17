@@ -173,6 +173,10 @@ jobs:
           path: ${{ runner.temp }}/pages-verification
           retention-days: 1
       - uses: actions/configure-pages@v6
+      # The deploy job reads this back to learn whether the custom domain is
+      # answered by GitHub Pages at all (see "Is the domain served by Pages?").
+      - name: Stamp the artifact with this run
+        run: echo "${{ github.run_id }}-${{ github.run_attempt }}" > pages/dist/pages-run.txt
       - uses: actions/upload-pages-artifact@v5
         with:
           path: pages/dist
@@ -198,7 +202,29 @@ jobs:
           path: ${{ runner.temp }}/pages-verification
       - id: deployment
         uses: actions/deploy-pages@v5
+      # sig.miksen.me is the Pages custom domain, but its DNS points at the
+      # nginx box that publish-nginx.yml fills; Pages is the standby. The byte
+      # checks below ask page_url, so they judged nginx's build against this
+      # run's manifest and failed on the first archived snapshot nginx does not
+      # carry (14168). They run only when the domain hands back this run's stamp.
+      - name: Is the domain served by Pages?
+        id: served
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          STAMP: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          for _ in $(seq 1 12); do
+            got="$(curl -fsS --max-time 15 "${PAGE_URL%/}/pages-run.txt?run=$STAMP" 2>/dev/null | head -c 64 | tr -d '[:space:]' || true)"
+            if [ "$got" = "$STAMP" ]; then
+              echo "served=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "served=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::${PAGE_URL} is not answered by this Pages deployment (standby): CDN byte checks skipped"
       - name: Verify deployed CDN game-symbol bytes
+        if: steps.served.outputs.served == 'true'
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
         run: >-
@@ -206,6 +232,7 @@ jobs:
           --base-url "${PAGE_URL%/}/gamesymbols/"
           --manifest "$RUNNER_TEMP/pages-verification/manifest.json"
       - name: Verify deployed CDN gamedata bytes
+        if: steps.served.outputs.served == 'true'
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
         run: >-
