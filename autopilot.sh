@@ -42,6 +42,8 @@
 #                                    report CounterStrikeSharp's hl2sdk lagging behind it
 #   AUTOPILOT_SDK_NEWS=0             do not report what the build or alliedmodders/s2sdk has
 #                                    that the hl2sdk fork lacks (sdk_news_check.py)
+#   AUTOPILOT_SDK_NEWS_FIX=0         only report it; do not have sdk_news_fix.sh open the
+#                                    pull request on mrc4tt/hl2sdk (it never merges)
 #   AUTOPILOT_SDK_ABI_FIX=0          only report an hl2sdk header the build broke; do not
 #                                    have sdk_abi_fix.sh open the pull request that fixes it
 #   AUTOPILOT_SDK_ABI_MERGE=0        open that pull request but leave the merge to a person
@@ -657,9 +659,20 @@ elif git ls-files --error-unmatch "gamesymbols/$TAG.yaml" >/dev/null 2>&1; then
         [ "$DRY" = 1 ] || [ "${AUTOPILOT_UPSTREAM_ARTIFACTS:-1}" = "0" ] \
             || uv run upstream_artifact_check.py -gamever "$TAG" -notify -every 6 2>&1 | tail -1 | while IFS= read -r line; do log "    $line"; done
         # What alliedmodders/s2sdk committed that the fork lacks, and what this build has that
-        # the SDK's headers do not (sdk_news_check.py). Reports only; hourly, each finding once.
-        [ "$DRY" = 1 ] || [ "${AUTOPILOT_SDK_NEWS:-1}" = "0" ] \
-            || python3 sdk_news_check.py "$TAG" -notify -every 1 2>&1 | head -1 | while IFS= read -r line; do log "    $line"; done
+        # the SDK's headers do not (sdk_news_check.py). Hourly, each finding notified once.
+        # What can be added mechanically (an upstream commit that picks cleanly and keeps
+        # the ABI, a new KV3 id) becomes a pull request on mrc4tt/hl2sdk through
+        # sdk_news_fix.sh; it is never merged from here.
+        if [ "$DRY" != 1 ] && [ "${AUTOPILOT_SDK_NEWS:-1}" != "0" ]; then
+            news_line=$(python3 sdk_news_check.py "$TAG" -notify -every 1 2>&1 | head -1)
+            case "$news_line" in
+                "") ;;
+                *": 0 open"*) log "    $news_line" ;;
+                *) log "    $news_line"
+                   [ "${AUTOPILOT_SDK_NEWS_FIX:-1}" = "0" ] || [ ! -x ./sdk_news_fix.sh ] \
+                       || ./sdk_news_fix.sh "$TAG" 2>&1 | while IFS= read -r line; do log "    $line"; done ;;
+            esac
+        fi
         # Valve also ships binaries again under the same PatchVersion, and required_version
         # does not move then: 14201 was rebuilt on 2026-12-07 while every tick said "already
         # analysed". Compares the depots' file hashes with the analysed binaries and, when
@@ -1186,7 +1199,12 @@ if [ "${AUTOPILOT_SDK_NEWS:-1}" != "0" ]; then
     SDK_NEWS_OUT="$STATE/sdk-news-$TAG.txt"
     log "==> looking for what this build has that the hl2sdk fork lacks"
     python3 sdk_news_check.py "$TAG" -notify > "$SDK_NEWS_OUT" 2>&1
+    news_rc=$?
     log "    $(head -1 "$SDK_NEWS_OUT")"
+    # The pull request with what can be added mechanically; never merged from here.
+    if [ "$news_rc" = 1 ] && [ "$DRY" != 1 ] && [ "${AUTOPILOT_SDK_NEWS_FIX:-1}" != "0" ] && [ -x ./sdk_news_fix.sh ]; then
+        ./sdk_news_fix.sh "$TAG" 2>&1 | while IFS= read -r line; do log "    $line"; done
+    fi
 fi
 
 # Follow the plugins' own gamedata files before generating: a plugin that added, renamed or
