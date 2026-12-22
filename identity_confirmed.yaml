@@ -30,4 +30,8 @@ confirmed:
   ScriptGetAddon: "exactly two callers on each platform, the workshop save functions: the one printing 'Loaded existing workshop save file from %s' (0xb7e5e0 / 0x18027f7d0, its first call) and the one printing 'Saving existing workshop save file from %s' (0xb7eb20 / 0x18028dce0)"
   INetworkMessageProcessingPreFilter_FilterMessage: "slot 0 of the secondary vtable that follows the primary vtable of CServerSideClientBase, CServerSideClient and CHLTVClient on both platforms (linux 0xa5c3d0 / 0xa5cb38 / 0xa5e978 with offset-to-top -48; windows 0x1805e0200 / 0x1805dcd78 / 0x1805eac18); the binary carries the RTTI name INetworkMessageProcessingPreFilter, whose first virtual this is"
 
+  # Verified in the binaries of 14202, linux and windows, 2026-12-22. The class is the
+  # binary's (RTTI); the method name is descriptive, the engine ships none.
+  CHLTVServerAsync_FlushPendingFrames: "the only caller, on each platform, of the one function besides UpdateTick_Impl that calls CHLTVDemoRecorder::WriteFrame (0x5ce3d0 / 0x180130b00; it calls it at two sites), and it is called by the function printing 'CHLTVServer::Shutdown' with its second argument 1 and by the tv_stoprecord command callback with 0 (linux 0x5bf5ba: xor esi,esi). Linux also measured on a live 14202 server with a debugger: one tv_stoprecord at tv_delay 105 entered it once with a delay queue of 6720 and returned with the queue at 0 after 6720 CHLTVServerAsync::ExpandDeltaFrameToFullFrame and 6720 CHLTVDemoRecorder::WriteFrame calls; forcing the second argument to 1 there removed the 2 GB the stop otherwise allocates. Windows is from the binary only, not run"
+
 unproven: []

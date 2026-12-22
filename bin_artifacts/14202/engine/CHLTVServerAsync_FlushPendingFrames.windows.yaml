@@ -1,0 +1,6 @@
+func_name: CHLTVServerAsync_FlushPendingFrames
+func_va: '0x180130b00'
+func_rva: '0x130b00'
+func_size: '0x25e'
+func_sig: 48 89 5C 24 ?? 48 89 6C 24 ?? 56 57 41 56 48 83 EC ?? 48 8D 05 ?? ?? ?? ?? 48 C7 44 24 ?? ?? ?? ?? ?? 48 89 44 24
+  ?? 49 8B E8
