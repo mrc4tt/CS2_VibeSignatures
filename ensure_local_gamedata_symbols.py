@@ -110,6 +110,17 @@ FORK_OWNED_SYMBOLS = [
     # upstream does not analyse at all - see FORK_OWNED_MODULES, which creates the
     # module block this entry needs before inject() can place it.
     ("CWorldRendererMgr_CreateWorld_Internal", "func", "worldrenderer", "CWorldRendererMgr::CreateWorld_Internal"),
+    # CounterStrikeSharp hooks CHLTVServerAsync_FlushPendingFrames (core.json
+    # CstvStopRecordFixEnabled): tv_stoprecord calls it with final = 0 and, with
+    # tv_delay above 0, the expanded delay frames then stay allocated (about 2 GB at
+    # tv_delay 105). It has no string, so it is reached in two steps from
+    # CHLTVDemoRecorder::WriteFrame, which prints its own name. The class names are the
+    # binary's (RTTI); the two CHLTVServerAsync method names are descriptive, the
+    # engine ships none. The config tasks carry expected_input for the chain; anchors
+    # and the measurements behind the identification are in the preprocessors.
+    ("CHLTVDemoRecorder_WriteFrame", "func", "engine", "CHLTVDemoRecorder::WriteFrame"),
+    ("CHLTVServerAsync_WritePendingFrame", "func", "engine", None),
+    ("CHLTVServerAsync_FlushPendingFrames", "func", "engine", None),
     # HvH.gg TeleportFix hooks this as "RunCommand" (this = movement services, arg 2 =
     # CUserCmd*) to sanitise view angles. Its own signatures stopped matching on 14182
     # (linux) and are gone on windows too. The name is the function's own profiling

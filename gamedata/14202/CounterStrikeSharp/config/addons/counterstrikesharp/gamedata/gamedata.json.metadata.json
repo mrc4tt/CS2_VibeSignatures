@@ -1072,6 +1072,38 @@
     {
       "changes": [
         {
+          "after": "48 89 5C 24 ? 48 89 6C 24 ? 56 57 41 56 48 83 EC ? 48 8D 05 ? ? ? ? 48 C7 44 24 ? ? ? ? ? 48 89 44 24 ? 49 8B E8",
+          "before": "",
+          "line": 405,
+          "path": [
+            "CHLTVServerAsync_FlushPendingFrames",
+            "signatures",
+            "windows"
+          ]
+        },
+        {
+          "after": "55 48 89 E5 41 57 41 56 41 55 41 54 41 89 F4 53 48 89 FB 48 83 EC ? 48 8D 05 ? ? ? ?",
+          "before": "",
+          "line": 406,
+          "path": [
+            "CHLTVServerAsync_FlushPendingFrames",
+            "signatures",
+            "linux"
+          ]
+        }
+      ],
+      "covered": true,
+      "covered_lines": [
+        404,
+        405,
+        406
+      ],
+      "name": "CHLTVServerAsync_FlushPendingFrames",
+      "updated": true
+    },
+    {
+      "changes": [
+        {
           "after": "48 85 C9 0F 84 ? ? ? ? 48 89 5C 24 ? 48 89 74 24 ? 48 89 7C 24 ? 55",
           "before": "48 85 C9 0F 84 ? ? ? ? 48 89 5C 24 ? 55",
           "line": 12,
@@ -1451,8 +1483,8 @@
   "gamever": "14202",
   "schema_version": 2,
   "summary": {
-    "covered": 56,
-    "total": 56,
-    "updated": 39
+    "covered": 57,
+    "total": 57,
+    "updated": 40
   }
 }

@@ -121,8 +121,8 @@ binaries:
       sha256: '8282cd5325c6db78e121de0a3c2ab2877d3cc2d2f3eb6168d5b2caedb674754d'
       size: 2029720
 config_digest_version: 2
-config_sha256: sha256:0e07c4b659df488bd989b98a1ebf145e5546b1fe84621af32c08fcb79515aa33
-file_count: 3313
+config_sha256: sha256:86f7bc6841c909c5350940198221f3f79cb3d5b72da644d9a9a8134abdb06e5a
+file_count: 3319
 files:
   SDL3/SDL_GetMouse.windows.yaml:
     func_name: SDL_GetMouse
@@ -2890,6 +2890,18 @@ files:
     vtable_size: '0x278'
     vtable_symbol: ??_7CHLTVClient@@6B@
     vtable_va: '0x1805ea9b0'
+  engine/CHLTVDemoRecorder_WriteFrame.linux.yaml:
+    func_name: CHLTVDemoRecorder_WriteFrame
+    func_rva: '0x5af560'
+    func_sig: 55 48 8D 05 ?? ?? ?? ?? 48 89 E5 41 57 41 56 41 55 4C 8D AD ?? ?? ?? ?? 41 54 49 89 FC
+    func_size: '0xa29'
+    func_va: '0x5af560'
+  engine/CHLTVDemoRecorder_WriteFrame.windows.yaml:
+    func_name: CHLTVDemoRecorder_WriteFrame
+    func_rva: '0x1271b0'
+    func_sig: 48 8B C4 48 89 58 ?? 48 89 70 ?? 48 89 78 ?? 55 41 54 41 55 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 0F 29 70 ?? 4D 8B E0
+    func_size: '0xa83'
+    func_va: '0x1801271b0'
   engine/CHLTVDemoRecorder_WriteFrameImmediate.linux.yaml:
     func_name: CHLTVDemoRecorder_WriteFrameImmediate
     func_rva: '0x5ae8a0'
@@ -2902,6 +2914,30 @@ files:
     func_sig: 48 89 5C 24 ?? 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 C7 44 24 ?? ?? ?? ?? ?? 48 89 44 24 ?? 48 8D 1D ?? ?? ?? ??
     func_size: '0xd1a'
     func_va: '0x180126490'
+  engine/CHLTVServerAsync_FlushPendingFrames.linux.yaml:
+    func_name: CHLTVServerAsync_FlushPendingFrames
+    func_rva: '0x5ce3d0'
+    func_sig: 55 48 89 E5 41 57 41 56 41 55 41 54 41 89 F4 53 48 89 FB 48 83 EC ?? 48 8D 05 ?? ?? ?? ??
+    func_size: '0x239'
+    func_va: '0x5ce3d0'
+  engine/CHLTVServerAsync_FlushPendingFrames.windows.yaml:
+    func_name: CHLTVServerAsync_FlushPendingFrames
+    func_rva: '0x130b00'
+    func_sig: 48 89 5C 24 ?? 48 89 6C 24 ?? 56 57 41 56 48 83 EC ?? 48 8D 05 ?? ?? ?? ?? 48 C7 44 24 ?? ?? ?? ?? ?? 48 89 44 24 ?? 49 8B E8
+    func_size: '0x25e'
+    func_va: '0x180130b00'
+  engine/CHLTVServerAsync_WritePendingFrame.linux.yaml:
+    func_name: CHLTVServerAsync_WritePendingFrame
+    func_rva: '0x5ce230'
+    func_sig: 55 48 89 E5 41 57 41 56 41 55 41 54 49 89 F4 53 48 89 FB 48 83 EC ?? 44 8B 7E ??
+    func_size: '0x193'
+    func_va: '0x5ce230'
+  engine/CHLTVServerAsync_WritePendingFrame.windows.yaml:
+    func_name: CHLTVServerAsync_WritePendingFrame
+    func_rva: '0x130d60'
+    func_sig: 48 89 5C 24 ?? 48 89 6C 24 ?? 56 57 41 54 41 56 41 57 48 83 EC ?? 48 8B 81 ?? ?? ?? ??
+    func_size: '0x191'
+    func_va: '0x180130d60'
   engine/CHostStateMgr_StartNewRequest.linux.yaml:
     func_name: CHostStateMgr_StartNewRequest
     func_rva: '0x385540'
@@ -43140,5 +43176,5 @@ files:
     func_size: '0x2fd'
     func_va: '0x18002a010'
 game_version: '14202'
-last_publish_time: '2026-12-16T23:26:18Z'
+last_publish_time: '2026-12-22T10:21:15Z'
 schema_version: 5

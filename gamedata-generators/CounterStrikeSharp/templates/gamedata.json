@@ -373,5 +373,12 @@
       "windows": "",
       "linux": "48 8D 05 ? ? ? ? 49 89 04 24 48 83 C4 10 5B 41 5C 41 5D 41 5E 5D C3"
     }
+  },
+  "CHLTVServerAsync_FlushPendingFrames": {
+    "signatures": {
+      "library": "engine",
+      "windows": "",
+      "linux": ""
+    }
   }
 }

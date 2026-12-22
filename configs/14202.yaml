@@ -1396,6 +1396,19 @@ modules:
       - name: find-CHLTVDemoRecorder_WriteFrameImmediate
         expected_output:
           - CHLTVDemoRecorder_WriteFrameImmediate.{platform}.yaml
+      - name: find-CHLTVDemoRecorder_WriteFrame
+        optional_output:
+          - CHLTVDemoRecorder_WriteFrame.{platform}.yaml
+      - name: find-CHLTVServerAsync_WritePendingFrame
+        optional_output:
+          - CHLTVServerAsync_WritePendingFrame.{platform}.yaml
+        optional_input:
+          - CHLTVDemoRecorder_WriteFrame.{platform}.yaml
+      - name: find-CHLTVServerAsync_FlushPendingFrames
+        optional_output:
+          - CHLTVServerAsync_FlushPendingFrames.{platform}.yaml
+        optional_input:
+          - CHLTVServerAsync_WritePendingFrame.{platform}.yaml
       - name: find-INetworkMessages_FindNetworkMessageById
         expected_output:
           - INetworkMessages_FindNetworkMessageById.{platform}.yaml
@@ -3467,6 +3480,14 @@ modules:
         category: func
         alias:
           - CHLTVDemoRecorder::WriteFrameImmediate
+      - name: CHLTVDemoRecorder_WriteFrame
+        category: func
+        alias:
+          - CHLTVDemoRecorder::WriteFrame
+      - name: CHLTVServerAsync_WritePendingFrame
+        category: func
+      - name: CHLTVServerAsync_FlushPendingFrames
+        category: func
       - name: INetworkMessages_SerializeAbstract
         category: vfunc
         alias:
