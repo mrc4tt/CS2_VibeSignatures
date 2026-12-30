@@ -769,7 +769,14 @@ is a copy of the file for the version Steam requires now. New game binaries unde
 PatchVersion are tested again too (depot manifest read every 15 minutes; the file's `binaries`
 names the depot manifest and the SHA-1 of libserver.so / libengine2.so the verdicts are for). Statuses
 `untested` / `testing` / `ok` / `degraded` / `broken` / `blocked`; `broken` needs two failed boots
-and a passing control boot. A gamedata deploy from here is picked up by itself: the feed's blob
+and a passing control boot. `cssPlugins` in the same file holds a verdict per released
+CounterStrikeSharp plugin of the panel's catalogue (15, keyed by the catalogue's keys; table
+`CSS_PLUGINS` in the script): each booted alone with what it needs on the CounterStrikeSharp,
+Metamod and feed that passed, GOTV on, `testedWith` naming them; tested again when any of those,
+the plugin's release or the game binaries change. `untestable` = a boot cannot tell broken from not
+set up. WeaponPaints gets database `cs2smoke` on this machine's MariaDB (server-ops
+`setup.d/55-smoke-db.sh`, credentials in `/etc/cs2-native-status-db.env`). One admin-channel
+message per round names the plugins whose verdict changed. A gamedata deploy from here is picked up by itself: the feed's blob
 changes and CounterStrikeSharp is booted again within 5 minutes. `/root/server-ops` is the live
 checkout - repo-autosync installs its working tree within minutes, committed or not.
 
