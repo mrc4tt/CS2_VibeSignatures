@@ -753,7 +753,9 @@ plugins boot on the build Steam requires, so it can start servers vanilla, or wi
 CounterStrikeSharp, before one crashed. Nothing of it lives in this repo: server-ops'
 `cs2-native-status` (5-minute timer) writes `/var/lib/cs2-native-status/<steamVersion>.json` and
 nginx serves it statically (the location is in `docs/nginx-sig-api.miksen.me.conf`). `/api/native/latest.json`
-is a copy of the file for the version Steam requires now (server-ops PR #72). Statuses
+is a copy of the file for the version Steam requires now. New game binaries under the same
+PatchVersion are tested again too (depot manifest read every 15 minutes; the file's `binaries`
+names the depot manifest and the SHA-1 of libserver.so / libengine2.so the verdicts are for). Statuses
 `untested` / `testing` / `ok` / `degraded` / `broken` / `blocked`; `broken` needs two failed boots
 and a passing control boot. A gamedata deploy from here is picked up by itself: the feed's blob
 changes and CounterStrikeSharp is booted again within 5 minutes. `/root/server-ops` is the live
