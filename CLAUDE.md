@@ -752,7 +752,8 @@ released Metamod, CounterStrikeSharp (release + the gamedata feed on its main) a
 plugins boot on the build Steam requires, so it can start servers vanilla, or without
 CounterStrikeSharp, before one crashed. Nothing of it lives in this repo: server-ops'
 `cs2-native-status` (5-minute timer) writes `/var/lib/cs2-native-status/<steamVersion>.json` and
-nginx serves it statically (the location is in `docs/nginx-sig-api.miksen.me.conf`). Statuses
+nginx serves it statically (the location is in `docs/nginx-sig-api.miksen.me.conf`). `/api/native/latest.json`
+is a copy of the file for the version Steam requires now (server-ops PR #72). Statuses
 `untested` / `testing` / `ok` / `degraded` / `broken` / `blocked`; `broken` needs two failed boots
 and a passing control boot. A gamedata deploy from here is picked up by itself: the feed's blob
 changes and CounterStrikeSharp is booted again within 5 minutes. `/root/server-ops` is the live
