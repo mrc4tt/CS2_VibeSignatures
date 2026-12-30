@@ -24,6 +24,10 @@ decides a verdict of its own.
                                  no file text): each file known / plugin / unknown, and the
                                  unknown ones recorded as demand (plugin_reports.py)
 
+  POST   /api/panel/crashes      Authorization: Bearer <secret>. A hosting panel's counts per
+                                 build: servers started and crashed at start, per set of loaded
+                                 parts (panel_reports.py). 404 unless PANEL_REPORT_SECRET is set
+
 Stored files live in user_files (systemd StateDirectory), never under the repository.
 
 Uploads are parsed as data (JSON, JSONC, KeyValues, key=value) and never executed or
@@ -51,6 +55,7 @@ import traceback
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import panel_reports as PANEL
 import plugin_reports as PR
 import user_files as UF
 import verify_plugin_gamedata as VPG
@@ -560,6 +565,21 @@ class Service:
             except OSError:
                 traceback.print_exc()
                 return 503, {"error": "report storage is unavailable"}
+        if path == "/panel/crashes":
+            secret = PANEL.secret_from()
+            if secret is None or method != "POST":
+                return 404, {"error": "not found"}
+            if not PANEL.authorised((headers or {}).get("Authorization"), secret):
+                return 401, {"error": "bad or missing bearer token"}
+            try:
+                return 200, PANEL.handle_report(json.loads(body or b"{}"), root=self.files_root)
+            except ValueError:
+                return 400, {"error": "body must be JSON"}
+            except PANEL.BadReport as error:
+                return 400, {"error": str(error)}
+            except OSError:
+                traceback.print_exc()
+                return 503, {"error": "report storage is unavailable"}
         if method == "GET" and path == "/health":
             return 200, {"ok": True, "inflight": self.inflight, "capacity": self.capacity}
         if method == "GET" and path == "/builds":
@@ -611,7 +631,8 @@ def make_handler(service, max_body=MAX_BODY):
             self.wfile.write(data)
 
         def _headers(self):
-            return {"X-Manage-Token": self.headers.get("X-Manage-Token")}
+            return {"X-Manage-Token": self.headers.get("X-Manage-Token"),
+                    "Authorization": self.headers.get("Authorization")}
 
         def do_GET(self):
             self._send(*service.handle("GET", self.path, None, self._headers()))

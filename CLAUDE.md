@@ -745,6 +745,18 @@ It needs `AUTOPILOT_BOT_URL`/`AUTOPILOT_BOT_SECRET` in `/etc/cs2vibe/verify-bot.
 5 minutes). nginx: `location = /api/report` with its own `sigapi_report` zone, 6r/m burst 20, no
 CORS (game servers only) - in `docs/nginx-sig-api.miksen.me.conf`; the live copy is server-ops'.
 
+## PANEL CRASH REPORTS (what the fshost panel sees at server start)
+
+`POST /api/panel/crashes` (`panel_reports.py`, served by `verify_service.py`): the panel's counts
+per build - servers started and crashed at start, per set of loaded parts (key -> installed tag,
+`{}` = vanilla). Totals for the build so far, so each report replaces the build's record;
+`<user-file store>/panel/<build>.json`, newest 6 builds. Counts only, no server or customer data.
+`Authorization: Bearer <secret>`, the secret being `PANEL_REPORT_SECRET` in
+`/etc/cs2vibe/verify-bot.env` (at least 24 characters; unset = the route answers 404). nginx:
+`location = /api/panel/crashes` on the `sigapi_report` zone, no CORS. `uv run panel_reports.py
+[build] [-json]` prints it. Nothing reads it automatically yet: no admin-channel message, and
+the native status does not use it.
+
 ## NATIVE STATUS (what is released, booted on the current CS2 build)
 
 `https://sig-api.miksen.me/api/native/<steamVersion>.json` tells the fshost panel whether the
