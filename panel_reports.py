@@ -7,16 +7,21 @@ them crashed at start. Counts only: no server names, addresses or customer data.
 
   Authorization: Bearer <secret>      PANEL_REPORT_SECRET in the service's environment
                                       (/etc/cs2vibe/verify-bot.env); unset = the route is 404
-  {"schemaVersion": 1,
+  {"schemaVersion": 2,
    "build": 14202,                    PatchVersion as Steam counts it (1.42.0.2 -> 14202)
    "servers": [
      {"loaded": {"metamod": "2.0.0.1496", "counterstrikesharp": "v1.0.414"},
-      "started": 120, "crashed": 3},
-     {"loaded": {}, "started": 4, "crashed": 0}          {} = vanilla
+      "ftp": false, "started": 120, "crashed": 3},
+     {"loaded": {"metamod": "2.0.0.1496", "counterstrikesharp": "v1.0.414"},
+      "ftp": true, "started": 14, "crashed": 5},
+     {"loaded": {}, "ftp": false, "started": 4, "crashed": 0}          {} = vanilla
    ]}
 
 `loaded` names each part by its key in /api/native/<build>.json (or the panel's own key for a
-part that file does not carry) and the installed version. `started` and `crashed` are totals
+part that file does not carry) and the installed version. `ftp` says whether the server's owner
+had FTP access to the addons folder at that start, so may have put plugins of their own there:
+a crash of such a server is not evidence against the parts named. One row per (loaded, ftp); a
+server that gained FTP between two starts counts in both. `started` and `crashed` are totals
 for the build so far, so sending the same report twice changes nothing: each report replaces
 the build's record. Kept under <user-file store>/panel/<build>.json, newest KEEP_BUILDS builds.
 
@@ -33,7 +38,7 @@ import sys
 
 import user_files as UF
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 KEEP_BUILDS = 6
 MAX_COMBINATIONS = 64
 MAX_PARTS = 64
@@ -68,7 +73,7 @@ def _count(value, name):
 
 
 def parse(body):
-    """-> (build, [{"loaded": {part: version}, "started": n, "crashed": n}]), combinations sorted."""
+    """-> (build, [{"loaded": {part: version}, "ftp": bool, "started": n, "crashed": n}]), rows sorted."""
     if not isinstance(body, dict):
         raise BadReport("body must be a JSON object")
     if body.get("schemaVersion") != SCHEMA_VERSION:
@@ -82,7 +87,7 @@ def parse(body):
     combinations = {}
     for row in servers:
         if not isinstance(row, dict) or not isinstance(row.get("loaded"), dict):
-            raise BadReport("each entry of servers needs loaded (an object), started and crashed")
+            raise BadReport("each entry of servers needs loaded (an object), ftp, started and crashed")
         loaded = row["loaded"]
         if len(loaded) > MAX_PARTS:
             raise BadReport(f"loaded names at most {MAX_PARTS} parts")
@@ -94,10 +99,14 @@ def parse(body):
         started, crashed = _count(row.get("started"), "started"), _count(row.get("crashed"), "crashed")
         if crashed > started:
             raise BadReport("crashed cannot be more than started")
-        key = json.dumps(loaded, sort_keys=True)
+        ftp = row.get("ftp")
+        if not isinstance(ftp, bool):
+            raise BadReport("ftp must be true or false")
+        key = json.dumps([loaded, ftp], sort_keys=True)
         if key in combinations:
-            raise BadReport("the same loaded set is listed twice")
-        combinations[key] = {"loaded": dict(sorted(loaded.items())), "started": started, "crashed": crashed}
+            raise BadReport("the same loaded set and ftp value is listed twice")
+        combinations[key] = {"loaded": dict(sorted(loaded.items())), "ftp": ftp,
+                             "started": started, "crashed": crashed}
     return str(build), [combinations[key] for key in sorted(combinations)]
 
 
@@ -162,7 +171,8 @@ def main():
         print(f"CS2 {record['build']}  (first {record['first']}, updated {record['updated']})")
         for row in sorted(record["servers"], key=lambda row: (-row["crashed"], -row["started"])):
             loaded = ", ".join(f"{part} {version}" for part, version in row["loaded"].items()) or "vanilla"
-            print(f"  {row['crashed']:>6} of {row['started']:<6} crashed at start   {loaded}")
+            own = "   (owner has FTP)" if row.get("ftp") else ""
+            print(f"  {row['crashed']:>6} of {row['started']:<6} crashed at start   {loaded}{own}")
     return 0
 
 

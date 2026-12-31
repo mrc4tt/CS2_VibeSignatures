@@ -749,7 +749,8 @@ CORS (game servers only) - in `docs/nginx-sig-api.miksen.me.conf`; the live copy
 
 `POST /api/panel/crashes` (`panel_reports.py`, served by `verify_service.py`): the panel's counts
 per build - servers started and crashed at start, per set of loaded parts (key -> installed tag,
-`{}` = vanilla). Totals for the build so far, so each report replaces the build's record;
+`{}` = vanilla). Schema 2 (2026-12-31): one row per (loaded set, `ftp`), `ftp` = the owner had FTP
+access to the addons folder at that start, so a crash there may be a plugin of their own. Totals for the build so far, so each report replaces the build's record;
 `<user-file store>/panel/<build>.json`, newest 6 builds. Counts only, no server or customer data.
 `Authorization: Bearer <secret>`, the secret being `PANEL_REPORT_SECRET` in
 `/etc/cs2vibe/verify-bot.env` (at least 24 characters; unset = the route answers 404). nginx:
